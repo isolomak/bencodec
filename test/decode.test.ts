@@ -381,6 +381,65 @@ describe('Bencode decoder tests', () => {
 			}
 		});
 
+		test.each([
+			[ 'ie', 1 ],
+			[ 'i+e', 2 ],
+			[ 'i.e', 1 ],
+			[ 'li1eiee', 5 ],
+			[ 'd1:aiee', 5 ],
+			[ 'd:i1ee', 1 ],
+			[ 'dlee', 1 ],
+		])('should throw BencodeDecodeError with INVALID_FORMAT code for number without digits in strict mode: %s', (data, position) => {
+			expect(() => decode(data, { strict: true })).toThrow(expect.objectContaining({
+				name: 'BencodeDecodeError',
+				code: BencodeErrorCode.INVALID_FORMAT,
+				message: expect.stringContaining('Invalid bencode: expected a digit'),
+				position,
+			}));
+		});
+
+		test('should decode integer without digits as zero without strict mode', () => {
+			assert.strictEqual(decode('ie'), 0);
+			assert.strictEqual(decode('i+e'), 0);
+			assert.deepStrictEqual(decode('d13:creation dateiee'), { 'creation date': 0 });
+		});
+
+		test.each([
+			[ 'i+-1e', 2 ],
+			[ 'd1:ai+-5ee', 6 ],
+		])('should throw BencodeDecodeError with INVALID_FORMAT code for multiple signs in strict mode: %s', (data, position) => {
+			expect(() => decode(data, { strict: true })).toThrow(expect.objectContaining({
+				name: 'BencodeDecodeError',
+				code: BencodeErrorCode.INVALID_FORMAT,
+				message: expect.stringContaining('Invalid bencode: multiple signs are not allowed'),
+				position,
+			}));
+		});
+
+		test('should decode integer with plus and minus signs without strict mode', () => {
+			assert.strictEqual(decode('i+-1e'), -1);
+		});
+
+		test('should keep documented plus sign and float extensions in strict mode', () => {
+			assert.strictEqual(decode('i+42e', { strict: true }), 42);
+			assert.strictEqual(decode('i-42.9e', { strict: true }), -42);
+			assert.strictEqual(decode('i.5e', { strict: true }), 0);
+		});
+
+		test.each([
+			[ 'i', BencodeErrorCode.UNEXPECTED_END, 1 ],
+			[ 'i+-', BencodeErrorCode.UNEXPECTED_END, 3 ],
+			[ 'ix', BencodeErrorCode.UNEXPECTED_END, 1 ],
+			[ 'i--1e', BencodeErrorCode.UNEXPECTED_END, 2 ],
+			[ 'i-e', BencodeErrorCode.NEGATIVE_ZERO, 3 ],
+			[ 'i+-0e', BencodeErrorCode.NEGATIVE_ZERO, 5 ],
+			[ 'i+-03e', BencodeErrorCode.LEADING_ZEROS, 3 ],
+		])('should report the same error with and without strict mode for malformed integer: %s', (data, code, position) => {
+			const expected = expect.objectContaining({ code, position });
+			expect(() => decode(data)).toThrow(expected);
+			expect(() => decode(data, { strict: true })).toThrow(expected);
+		});
+
 		test('should ignore trailing data without strict mode', () => {
 			const result = decode('i42ei99e');
 			assert.strictEqual(result, 42);

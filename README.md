@@ -1,12 +1,11 @@
 # bencodec
 
-![CI](https://github.com/isolomak/bencodec/workflows/ci/badge.svg)
-[![Coverage Status](https://coveralls.io/repos/github/isolomak/bencodec/badge.svg)](https://coveralls.io/github/isolomak/bencodec)
-[![npm version](https://img.shields.io/npm/v/bencodec.svg)](https://www.npmjs.com/package/bencodec)
-[![npm downloads](https://img.shields.io/npm/dm/bencodec.svg)](https://www.npmjs.com/package/bencodec)
+[![ci](https://github.com/isolomak/bencodec/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/isolomak/bencodec/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/bencodec)](https://www.npmjs.com/package/bencodec)
+[![npm downloads](https://img.shields.io/npm/dm/bencodec)](https://www.npmjs.com/package/bencodec)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue)](https://www.typescriptlang.org/)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/npm/l/bencodec)](LICENSE.md)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue)
-![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 **A fast, secure, zero-dependency bencode encoder/decoder for modern JavaScript runtimes.**
 
@@ -190,6 +189,12 @@ decode('d1:bi1e1:ai2ee', { strict: true });
 // Rejects trailing data
 decode('i42eextra', { strict: true });
 // Throws: TRAILING_DATA
+
+// Rejects numbers without digits or with multiple signs
+decode('ie', { strict: true });
+// Throws: INVALID_FORMAT
+decode('i+-1e', { strict: true });
+// Throws: INVALID_FORMAT
 ```
 
 ## Security
@@ -256,7 +261,7 @@ import {
 | `TRAILING_DATA` | Extra data after valid bencode (strict mode) |
 | `MAX_DEPTH_EXCEEDED` | Nesting depth exceeds limit |
 | `MAX_SIZE_EXCEEDED` | String length exceeds limit |
-| `UNSUPPORTED_TYPE` | Attempted to encode unsupported type |
+| `UNSUPPORTED_TYPE` | Attempted to encode unsupported type, `NaN` or `Infinity` |
 | `CIRCULAR_REFERENCE` | Circular reference detected |
 
 ### Decode Error Example
