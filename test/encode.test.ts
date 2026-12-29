@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { encode, encodeToBytes, encodeToString, BencodeEncodeError, BencodeErrorCode } from '../src/index';
+import { decode, encode, encodeToBytes, encodeToString, BencodeDecodedValue, BencodeEncodeError, BencodeErrorCode } from '../src/index';
 import { Bytes, ByteEncoding } from '../src/bytes';
 
 describe('Bencode encoder test', () => {
@@ -167,6 +167,29 @@ describe('Bencode encoder test', () => {
 		test('should encode floats close to zero as zero', () => {
 			assert.strictEqual(encodeToString(1e-7), 'i0e');
 			assert.strictEqual(encodeToString(-0.5), 'i0e');
+		});
+
+		test.each([
+			[ 0n, 'i0e' ],
+			[ 42n, 'i42e' ],
+			[ -42n, 'i-42e' ],
+			[ 9007199254740993n, 'i9007199254740993e' ],
+			[ -9223372036854775808n, 'i-9223372036854775808e' ],
+			[ 1000000000000000000001n, 'i1000000000000000000001e' ],
+		])('should encode bigint as plain digits: %s', (value, expected) => {
+			assert.strictEqual(encodeToString(value), expected);
+			assert.deepStrictEqual(encodeToBytes(value), Bytes.fromString(expected));
+			assert.strictEqual(encode(value, { stringify: true }), expected);
+		});
+
+		test('should encode nested bigint', () => {
+			assert.strictEqual(encodeToString({ b: [ 1, 9007199254740993n ], a: 0n }), 'd1:ai0e1:bli1ei9007199254740993eee');
+		});
+
+		test('should encode decoded large integers to the same bytes', () => {
+			const data = 'd1:ai9007199254740991e1:bi9007199254740992e1:cli-9223372036854775808ei18446744073709551615eee';
+			const decoded = decode<BencodeDecodedValue<number | bigint>>(data, { largeIntegersAsBigInt: true });
+			assert.strictEqual(encodeToString(decoded), data);
 		});
 
 		describe.each([

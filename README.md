@@ -138,6 +138,33 @@ encode(42);                        // Returns Uint8Array
 encode({ foo: 'bar' }, { stringify: true });  // Returns string
 ```
 
+### Large Integers
+
+By default, integers outside `Number.MIN_SAFE_INTEGER`..`Number.MAX_SAFE_INTEGER` are rounded to the nearest `number`. Set `largeIntegersAsBigInt` to get them as `bigint` without loss. Integers inside the range are always returned as `number`.
+
+```typescript
+decode('i9007199254740993e');  // 9007199254740992 (rounded)
+
+decode('i9007199254740993e', { largeIntegersAsBigInt: true });  // 9007199254740993n
+decode('i42e', { largeIntegersAsBigInt: true });  // 42
+```
+
+With this option, an integer of more than 4300 digits throws `MAX_SIZE_EXCEEDED`, because converting a very long integer to `bigint` can block the process. The option does not affect string lengths.
+
+The encoder accepts `bigint` without an option, so decoded values encode back to the same integers:
+
+```typescript
+encodeToString(9007199254740993n);  // 'i9007199254740993e'
+```
+
+In TypeScript, `BencodeDecodedValue` and `BencodeEncodableValue` contain only `number` integers by default. Pass the integer type to include `bigint`:
+
+```typescript
+decode<BencodeDecodedValue<number | bigint>>(buffer, { largeIntegersAsBigInt: true });
+
+const data: BencodeEncodableValue<number | bigint> = [1, 9007199254740993n];
+```
+
 ### Default Export
 
 ```typescript
@@ -168,6 +195,9 @@ interface IBencodecOptions {
 
   /** Maximum nesting depth - security limit (default: 100000, 0 disables it) */
   maxDepth?: number;
+
+  /** Return integers outside the safe integer range as bigint (default: false) */
+  largeIntegersAsBigInt?: boolean;
 }
 ```
 
@@ -265,7 +295,7 @@ import {
 | `UNSORTED_KEYS` | Dictionary keys not sorted (strict mode) |
 | `TRAILING_DATA` | Extra data after valid bencode (strict mode) |
 | `MAX_DEPTH_EXCEEDED` | Nesting depth exceeds limit |
-| `MAX_SIZE_EXCEEDED` | String length exceeds limit |
+| `MAX_SIZE_EXCEEDED` | String length exceeds limit, or integer has more than 4300 digits (`largeIntegersAsBigInt`) |
 | `UNSUPPORTED_TYPE` | Attempted to encode unsupported type, `NaN` or `Infinity` |
 | `CIRCULAR_REFERENCE` | Circular reference detected |
 
@@ -357,7 +387,7 @@ For maximum compatibility, bencodec handles some edge cases beyond the strict sp
 | Behavior | Description |
 |----------|-------------|
 | Plus sign in integers | Leading `+` is silently ignored (`i+42e` -> `42`) |
-| Float truncation | Decimal numbers truncated toward zero |
+| Float truncation | Decimal numbers truncated toward zero (`i-0.5e` -> `0`) |
 | Boolean encoding | Booleans encoded as integers (`true` -> `i1e`) |
 | Null/undefined | Silently skipped in lists and dictionaries. At the top level, encoding throws `UNSUPPORTED_TYPE` |
 

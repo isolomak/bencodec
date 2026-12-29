@@ -22,7 +22,8 @@ export * from './errors';
  * @param options - Configuration options for decoding behavior.
  *
  * @returns The decoded JavaScript value. The return type depends on the bencode data:
- *   - Bencode integers → `number`
+ *   - Bencode integers → `number`, or `bigint` outside the safe integer range if
+ *     `largeIntegersAsBigInt: true`
  *   - Bencode strings → `Uint8Array` (default) or `string` (if `stringify: true`)
  *   - Bencode lists → `Array`
  *   - Bencode dictionaries → `Object`
@@ -36,7 +37,8 @@ export * from './errors';
  *   are not in lexicographic order.
  * @throws {BencodeDecodeError} With code `TRAILING_DATA` if `strict: true` and extra data
  *   follows the decoded value.
- * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`.
+ * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`,
+ *   or if `largeIntegersAsBigInt: true` and an integer has more than 4300 digits.
  * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
  *
  * @example
@@ -57,6 +59,9 @@ export * from './errors';
  *
  * // Decode a dictionary
  * decode('d3:fooi42ee', { stringify: true });  // { foo: 42 }
+ *
+ * // Keep integers beyond 53 bits exact
+ * decode('i9007199254740993e', { largeIntegersAsBigInt: true });  // 9007199254740993n
  *
  * // Use strict mode for validation
  * decode('i42eextra', { strict: true });  // throws TRAILING_DATA error
@@ -107,7 +112,7 @@ export function decode<Type = unknown>(data: Uint8Array | string, options?: IBen
  * @returns The bencode-encoded data as a Uint8Array (default) or string (if `stringify: true`).
  *
  * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
- *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
+ *   unsupported type (e.g., functions, symbols) or a non-finite number.
  * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
  *   circular references.
  *
@@ -149,8 +154,10 @@ export function decode<Type = unknown>(data: Uint8Array | string, options?: IBen
  * to comply with the bencode specification. The original key order is not preserved.
  */
 export function encode<T extends object>(data: T, options?: IBencodecOptions): Uint8Array | string;
+export function encode(data: BencodeEncodableValue<number | bigint>, options?: IBencodecOptions): Uint8Array | string;
+// Keep this overload last: Parameters<typeof encode> resolves to it and must not include bigint.
 export function encode(data: BencodeEncodableValue, options?: IBencodecOptions): Uint8Array | string;
-export function encode(data: BencodeEncodableValue, options?: IBencodecOptions): Uint8Array | string {
+export function encode(data: BencodeEncodableValue<number | bigint>, options?: IBencodecOptions): Uint8Array | string {
 	const encoder = new BencodeEncoder(options);
 
 	return encoder.encode(data);
@@ -167,7 +174,7 @@ export function encode(data: BencodeEncodableValue, options?: IBencodecOptions):
  * @returns The bencode-encoded data as a Uint8Array.
  *
  * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
- *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
+ *   unsupported type (e.g., functions, symbols) or a non-finite number.
  * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
  *   circular references.
  *
@@ -200,8 +207,10 @@ export function encode(data: BencodeEncodableValue, options?: IBencodecOptions):
  * to comply with the bencode specification.
  */
 export function encodeToBytes<T extends object>(data: T): Uint8Array;
+export function encodeToBytes(data: BencodeEncodableValue<number | bigint>): Uint8Array;
+// Keep this overload last: Parameters<typeof encodeToBytes> resolves to it and must not include bigint.
 export function encodeToBytes(data: BencodeEncodableValue): Uint8Array;
-export function encodeToBytes(data: BencodeEncodableValue): Uint8Array {
+export function encodeToBytes(data: BencodeEncodableValue<number | bigint>): Uint8Array {
 	const encoder = new BencodeEncoder();
 
 	return encoder.encode(data) as Uint8Array;
@@ -221,7 +230,7 @@ export function encodeToBytes(data: BencodeEncodableValue): Uint8Array {
  * @returns The bencode-encoded data as a string.
  *
  * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
- *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
+ *   unsupported type (e.g., functions, symbols) or a non-finite number.
  * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
  *   circular references.
  *
@@ -261,8 +270,10 @@ export function encodeToBytes(data: BencodeEncodableValue): Uint8Array {
  * to preserve byte values in the output string.
  */
 export function encodeToString<T extends object>(data: T, options?: IBencodeEncodeOptions): string;
+export function encodeToString(data: BencodeEncodableValue<number | bigint>, options?: IBencodeEncodeOptions): string;
+// Keep this overload last: Parameters<typeof encodeToString> resolves to it and must not include bigint.
 export function encodeToString(data: BencodeEncodableValue, options?: IBencodeEncodeOptions): string;
-export function encodeToString(data: BencodeEncodableValue, options?: IBencodeEncodeOptions): string {
+export function encodeToString(data: BencodeEncodableValue<number | bigint>, options?: IBencodeEncodeOptions): string {
 	const encoding = options?.encoding ?? 'utf8';
 	const encoder = new BencodeEncoder({ stringify: false });
 	const bytes = encoder.encode(data) as Uint8Array;

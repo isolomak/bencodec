@@ -5,7 +5,7 @@ import { Bytes } from './bytes';
 /** A list or dictionary whose terminating `e` has not been reached yet. */
 interface IOpenContainer {
 	/** The decoded list or dictionary, filled entry by entry */
-	value: BencodeDecodedList | BencodeDecodedDictionary;
+	value: BencodeDecodedList<number | bigint> | BencodeDecodedDictionary<number | bigint>;
 	/** Raw bytes of the last dictionary key, for the strict order check */
 	prevBytes: Uint8Array | null;
 	/** Last dictionary key, for error messages */
@@ -63,6 +63,12 @@ export class BencodeDecoder {
 
 	/** Maximum nesting depth when `maxDepth` is not set. Limits the memory that a small input can use. */
 	private static readonly _DEFAULT_MAX_DEPTH = 100_000;
+
+	/**
+	 * Maximum number of digits converted to `bigint`. The conversion time can grow with the
+	 * square of the length, and engines have different maximum `bigint` sizes.
+	 */
+	private static readonly _MAX_BIGINT_DIGITS = 4300;
 
 	/**
 	 * Checks if a byte value represents an ASCII digit (0-9).
@@ -168,7 +174,8 @@ export class BencodeDecoder {
 	 * Can be called multiple times to decode concatenated bencode values.
 	 *
 	 * @returns The decoded JavaScript value:
-	 *   - Bencode integers → `number`
+	 *   - Bencode integers → `number`, or `bigint` outside the safe integer range if
+	 *     `largeIntegersAsBigInt: true`
 	 *   - Bencode strings → `Uint8Array` (default) or `string` (if `stringify: true`)
 	 *   - Bencode lists → `BencodeDecodedList`
 	 *   - Bencode dictionaries → `BencodeDecodedDictionary`
@@ -179,7 +186,8 @@ export class BencodeDecoder {
 	 * @throws {BencodeDecodeError} With code `NEGATIVE_ZERO` if negative zero is encountered.
 	 * @throws {BencodeDecodeError} With code `UNSORTED_KEYS` if `strict: true` and dictionary
 	 *   keys are not in lexicographic order.
-	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`.
+	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`,
+	 *   or if `largeIntegersAsBigInt: true` and an integer has more than 4300 digits.
 	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
 	 *
 	 * @example
@@ -194,7 +202,7 @@ export class BencodeDecoder {
 	 * }
 	 * ```
 	 */
-	public decode(): BencodeDecodedValue {
+	public decode(): BencodeDecodedValue<number | bigint> {
 		const result = this._decodeValue();
 
 		while (this._open.length > 0) {
@@ -213,7 +221,7 @@ export class BencodeDecoder {
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if there is no data left.
 	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if an invalid type marker is found.
 	 */
-	private _decodeValue(): BencodeDecodedValue {
+	private _decodeValue(): BencodeDecodedValue<number | bigint> {
 		if (this._isEOF()) {
 			throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, 'Unexpected end of data');
 		}
@@ -223,7 +231,7 @@ export class BencodeDecoder {
 		}
 
 		if (this._currentChar() === FLAG.INTEGER) {
-			return this._decodeInteger();
+			return this._decodeInteger(true);
 		}
 
 		if (this._currentChar() === FLAG.LIST) {
@@ -284,7 +292,7 @@ export class BencodeDecoder {
 	 * @param key - The dictionary key.
 	 * @param value - The decoded value.
 	 */
-	private static _setEntry(dictionary: BencodeDecodedDictionary, key: string, value: BencodeDecodedValue): void {
+	private static _setEntry(dictionary: BencodeDecodedDictionary<number | bigint>, key: string, value: BencodeDecodedValue<number | bigint>): void {
 		if (key === '__proto__') {
 			Object.defineProperty(dictionary, key, { value, writable: true, enumerable: true, configurable: true });
 		}
@@ -385,16 +393,23 @@ export class BencodeDecoder {
 	 *
 	 * **Non-standard extensions:**
 	 * - A leading `+` sign is silently ignored (`i+42e` → `42`)
-	 * - Decimal points cause the fractional part to be discarded (`i3.14e` → `3`)
+	 * - Decimal points cause the fractional part to be discarded (`i3.14e` → `3`, `i-0.5e` → `0`)
 	 *
-	 * @returns The decoded integer value.
+	 * @param isValue - `true` for an integer value, `false` for a string length. A negative
+	 *   fraction such as `-0.5` is truncated to zero only in a value, never in a length.
+	 * @returns The decoded integer. A value outside the safe integer range is a `bigint` if
+	 *   `largeIntegersAsBigInt: true`, otherwise the nearest `number`. A length is always a `number`.
 	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if `strict: true` and the number has
 	 *   no digits or has multiple signs.
 	 * @throws {BencodeDecodeError} With code `LEADING_ZEROS` if the integer has leading zeros.
 	 * @throws {BencodeDecodeError} With code `NEGATIVE_ZERO` if negative zero is encountered.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if the terminating `e` is missing.
+	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if `largeIntegersAsBigInt: true` and
+	 *   a value has more than 4300 digits.
 	 */
-	private _decodeInteger(): number {
+	private _decodeInteger(): number;
+	private _decodeInteger(isValue: true): number | bigint;
+	private _decodeInteger(isValue = false): number | bigint {
 		let sign = 1;
 		let isFloat = false;
 		let integer = 0;
@@ -448,7 +463,14 @@ export class BencodeDecoder {
 		}
 
 		if (sign === -1 && integer === 0) {
-			throw this._decodeError(BencodeErrorCode.NEGATIVE_ZERO, 'Invalid bencode: negative zero is not allowed');
+			const isNegativeFraction = this._buffer
+				.subarray(digitsStart, this._index)
+				.some(char => BencodeDecoder._isInteger(char) && char !== 0x30);
+
+			if (!isValue || !isNegativeFraction) {
+				throw this._decodeError(BencodeErrorCode.NEGATIVE_ZERO, 'Invalid bencode: negative zero is not allowed');
+			}
+			sign = 1;
 		}
 
 		if (this._options.strict && digitsStart - signStart > 1) {
@@ -461,7 +483,35 @@ export class BencodeDecoder {
 			throw this._decodeError(BencodeErrorCode.INVALID_FORMAT, 'Invalid bencode: expected a digit');
 		}
 
+		if (isValue && integer > Number.MAX_SAFE_INTEGER) {
+			return this._parseLargeInteger(digitsStart, sign);
+		}
+
 		return integer * sign;
+	}
+
+	/**
+	 * Parses the integer that ends just before the current position from its digits. Adding up
+	 * digits as a `number` gives rounding errors above `Number.MAX_SAFE_INTEGER`.
+	 *
+	 * @param digitsStart - The position of the first digit.
+	 * @param sign - `1` or `-1`.
+	 * @returns The exact `bigint` if `largeIntegersAsBigInt: true`, otherwise the nearest `number`.
+	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if the `bigint` would have more
+	 *   than 4300 digits.
+	 */
+	private _parseLargeInteger(digitsStart: number, sign: number): number | bigint {
+		const [ digits ] = Bytes.toString(this._buffer.subarray(digitsStart, this._index - 1)).split('.', 1);
+
+		if (!this._options.largeIntegersAsBigInt) {
+			return Number(digits) * sign;
+		}
+
+		if (digits.length > BencodeDecoder._MAX_BIGINT_DIGITS) {
+			throw new BencodeDecodeError(BencodeErrorCode.MAX_SIZE_EXCEEDED, `Integer length ${digits.length} exceeds maximum ${BencodeDecoder._MAX_BIGINT_DIGITS} digits`, digitsStart);
+		}
+
+		return BigInt(digits) * BigInt(sign);
 	}
 
 	/**
@@ -471,7 +521,7 @@ export class BencodeDecoder {
 	 * @returns The same `value`.
 	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
 	 */
-	private _openContainer(value: BencodeDecodedList | BencodeDecodedDictionary): BencodeDecodedList | BencodeDecodedDictionary {
+	private _openContainer<Container extends IOpenContainer['value']>(value: Container): Container {
 		const depth = this._open.length + 1;
 		const maxDepth = this._options.maxDepth ?? BencodeDecoder._DEFAULT_MAX_DEPTH;
 		if (maxDepth && depth > maxDepth) {
