@@ -459,8 +459,7 @@ export class BencodeDecoder {
 
 		while (!this._isEOF() && this._currentChar() !== FLAG.END) {
 			const key = this._decodeString();
-			// Stringified keys are compared without a leading U+FEFF. Comparing it changes which dictionaries strict mode accepts.
-			const keyBytes = Bytes.isBytes(key) ? key : Bytes.fromString(key.replace(/^\uFEFF/, ''));
+			const keyBytes = Bytes.isBytes(key) ? key : Bytes.fromString(key);
 
 			if (this._options.strict && prevKey !== null && Bytes.compare(prevKey, keyBytes) >= 0) {
 				const keyStr = typeof key === 'string' ? key : Bytes.toString(key);

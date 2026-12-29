@@ -334,19 +334,16 @@ describe('Bencode decoder tests', () => {
 			assert.deepStrictEqual(encodeToBytes(decode<object>(data, { stringify: true })), data);
 		});
 
-		test('should compare keys with their byte order mark in strict mode', () => {
-			assert.deepStrictEqual(decode('d1:zi1e4:\uFEFFai2ee', { strict: true }), { z: 1, '\uFEFFa': 2 });
-			expect(() => decode('d4:\uFEFFai1e1:zi2ee', { strict: true }))
+		test.each([
+			[ 'strict', { strict: true } ],
+			[ 'strict and stringify', { strict: true, stringify: true } ],
+		])('should compare keys with their byte order mark with options: %s', (_, options) => {
+			assert.deepStrictEqual(decode('d1:zi1e4:\uFEFFai2ee', options), { z: 1, '\uFEFFa': 2 });
+			assert.deepStrictEqual(decode('d1:ai1e4:\uFEFFai2ee', options), { a: 1, '\uFEFFa': 2 });
+			expect(() => decode('d4:\uFEFFai1e1:zi2ee', options))
 				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 13 }));
-		});
-
-		test('should compare keys without their byte order mark in strict mode with stringify option', () => {
-			const options = { strict: true, stringify: true };
-			assert.deepStrictEqual(decode('d4:\uFEFFai1e1:zi2ee', options), { '\uFEFFa': 1, z: 2 });
-			expect(() => decode('d1:zi1e4:\uFEFFai2ee', options))
-				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 13 }));
-			expect(() => decode('d1:ai1e4:\uFEFFai2ee', options))
-				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 13 }));
+			expect(() => decode('d4:\uFEFFai1e4:\uFEFFai2ee', options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 16 }));
 		});
 	});
 
