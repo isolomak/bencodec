@@ -707,7 +707,7 @@ describe('Bencode decoder tests', () => {
 			}
 		});
 
-		test.each([ depth + 1, Infinity, 0 ])('should decode more than 100,000 levels with maxDepth: %s', (maxDepth) => {
+		test.each([ depth + 1, Infinity, 0 ])('should decode more than 100,000 levels with maxDepth: %s', maxDepth => {
 			const data = 'l'.repeat(depth + 1) + 'e'.repeat(depth + 1);
 			assert.strictEqual(encodeToString(decode<object>(data, { maxDepth })), data);
 		});
