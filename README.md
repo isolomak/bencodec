@@ -1,12 +1,11 @@
 # bencodec
 
-![CI](https://github.com/isolomak/bencodec/workflows/ci/badge.svg)
-[![Coverage Status](https://coveralls.io/repos/github/isolomak/bencodec/badge.svg)](https://coveralls.io/github/isolomak/bencodec)
-[![npm version](https://img.shields.io/npm/v/bencodec.svg)](https://www.npmjs.com/package/bencodec)
-[![npm downloads](https://img.shields.io/npm/dm/bencodec.svg)](https://www.npmjs.com/package/bencodec)
+[![ci](https://github.com/isolomak/bencodec/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/isolomak/bencodec/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/bencodec)](https://www.npmjs.com/package/bencodec)
+[![npm downloads](https://img.shields.io/npm/dm/bencodec)](https://www.npmjs.com/package/bencodec)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue)](https://www.typescriptlang.org/)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/npm/l/bencodec)](LICENSE.md)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue)
-![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 **A fast, secure, zero-dependency bencode encoder/decoder for modern JavaScript runtimes.**
 
