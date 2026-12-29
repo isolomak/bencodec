@@ -76,6 +76,7 @@ export * from './errors';
  * When `options.strict` is `true`, additional validations are performed:
  * - Dictionary keys must be in sorted lexicographic order
  * - No trailing data is allowed after the decoded value
+ * - Integers and string lengths must contain at least one digit and at most one sign
  *
  * These checks are disabled by default for performance and to handle
  * non-compliant data from some BitTorrent clients.

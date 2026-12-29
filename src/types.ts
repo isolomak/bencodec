@@ -30,10 +30,12 @@ export interface IBencodecOptions {
 	 * When `true`, the following additional validations are performed during decoding:
 	 * - Dictionary keys must be in sorted (lexicographic) order
 	 * - No trailing data is allowed after the decoded value
+	 * - Integers and string lengths must contain at least one digit and at most one sign
 	 *
 	 * @default false
 	 * @throws {BencodeDecodeError} With code `UNSORTED_KEYS` if dictionary keys are not sorted
 	 * @throws {BencodeDecodeError} With code `TRAILING_DATA` if extra data follows the bencode value
+	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if a number has no digits or has multiple signs
 	 */
 	strict?: boolean;
 

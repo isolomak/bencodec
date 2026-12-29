@@ -190,6 +190,12 @@ decode('d1:bi1e1:ai2ee', { strict: true });
 // Rejects trailing data
 decode('i42eextra', { strict: true });
 // Throws: TRAILING_DATA
+
+// Rejects numbers without digits or with multiple signs
+decode('ie', { strict: true });
+// Throws: INVALID_FORMAT
+decode('i+-1e', { strict: true });
+// Throws: INVALID_FORMAT
 ```
 
 ## Security
