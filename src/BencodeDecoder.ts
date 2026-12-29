@@ -61,6 +61,9 @@ interface IOpenContainer {
  */
 export class BencodeDecoder {
 
+	/** Maximum nesting depth when `maxDepth` is not set. Limits the memory that a small input can use. */
+	private static readonly _DEFAULT_MAX_DEPTH = 100_000;
+
 	/**
 	 * Checks if a byte value represents an ASCII digit (0-9).
 	 *
@@ -177,7 +180,7 @@ export class BencodeDecoder {
 	 * @throws {BencodeDecodeError} With code `UNSORTED_KEYS` if `strict: true` and dictionary
 	 *   keys are not in lexicographic order.
 	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`.
-	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth`.
+	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
 	 *
 	 * @example
 	 * ```typescript
@@ -466,12 +469,13 @@ export class BencodeDecoder {
 	 *
 	 * @param value - The empty list or dictionary to fill.
 	 * @returns The same `value`.
-	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth`.
+	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
 	 */
 	private _openContainer(value: BencodeDecodedList | BencodeDecodedDictionary): BencodeDecodedList | BencodeDecodedDictionary {
 		const depth = this._open.length + 1;
-		if (this._options.maxDepth && depth > this._options.maxDepth) {
-			throw new BencodeDecodeError(BencodeErrorCode.MAX_DEPTH_EXCEEDED, `Nesting depth ${depth} exceeds maximum ${this._options.maxDepth}`, this._index);
+		const maxDepth = this._options.maxDepth ?? BencodeDecoder._DEFAULT_MAX_DEPTH;
+		if (maxDepth && depth > maxDepth) {
+			throw new BencodeDecodeError(BencodeErrorCode.MAX_DEPTH_EXCEEDED, `Nesting depth ${depth} exceeds maximum ${maxDepth}`, this._index);
 		}
 
 		// skip LIST or DICTIONARY flag

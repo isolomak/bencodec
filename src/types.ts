@@ -57,9 +57,11 @@ export interface IBencodecOptions {
 
 	/**
 	 * Maximum allowed nesting depth for lists and dictionaries.
-	 * Without a limit, input of any depth is decoded. Set one for untrusted input: each level
-	 * takes memory, and code that walks the result recursively can overflow the call stack.
+	 * Protects against small input that uses a lot of memory. Set a lower limit for untrusted
+	 * input if your code walks the result recursively, because that can overflow the call stack.
+	 * `0` disables the limit. Only applies to decoding operations.
 	 *
+	 * @default 100000
 	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds this limit
 	 */
 	maxDepth?: number;

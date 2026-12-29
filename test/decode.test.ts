@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { decode, encodeToBytes, BencodeDecodeError, BencodeErrorCode } from '../src/index';
+import { decode, encodeToBytes, encodeToString, BencodeDecodeError, BencodeErrorCode } from '../src/index';
 import { Bytes } from '../src/bytes';
 
 describe('Bencode decoder tests', () => {
@@ -657,7 +657,7 @@ describe('Bencode decoder tests', () => {
 	});
 
 	describe('Deep nesting tests', () => {
-		const depth = 200_000;
+		const depth = 100_000;
 
 		test('should decode deeply nested lists without maxDepth', () => {
 			let value = decode<unknown>('l'.repeat(depth) + 'i42e' + 'e'.repeat(depth));
@@ -677,7 +677,8 @@ describe('Bencode decoder tests', () => {
 			[ 'dictionaries', 'd1:a', 'e' ],
 			[ 'lists and dictionaries', 'd1:al', 'ee' ],
 		])('should re-encode deeply nested %s to the same bytes', (_, start, end) => {
-			const data = Bytes.fromString(start.repeat(depth) + 'i42e' + end.repeat(depth));
+			const repeats = depth / end.length;
+			const data = Bytes.fromString(start.repeat(repeats) + 'i42e' + end.repeat(repeats));
 
 			for (const options of [{ }, { strict: true, stringify: true }]) {
 				// Buffer.compare avoids a slow element by element comparison of large arrays.
@@ -691,6 +692,24 @@ describe('Bencode decoder tests', () => {
 			[ 'an invalid type marker', `${'l'.repeat(depth)}x`, BencodeErrorCode.INVALID_FORMAT, depth ],
 		])('should report the position of an error in deeply nested data: %s', (_, data, code, position) => {
 			expect(() => decode(data)).toThrow(expect.objectContaining({ code, position }));
+		});
+
+		test.each([
+			[ 'no options', undefined ],
+			[ 'maxDepth: undefined', { maxDepth: undefined }],
+		])('should stop at 100,000 levels with %s', (_, options) => {
+			for (const [ level, length ] of [[ 'l', 1 ], [ 'd1:a', 4 ]] as const) {
+				expect(() => decode(level.repeat(depth + 1), options)).toThrow(expect.objectContaining({
+					code: BencodeErrorCode.MAX_DEPTH_EXCEEDED,
+					position: depth * length,
+					message: 'Nesting depth 100001 exceeds maximum 100000',
+				}));
+			}
+		});
+
+		test.each([ depth + 1, Infinity, 0 ])('should decode more than 100,000 levels with maxDepth: %s', (maxDepth) => {
+			const data = 'l'.repeat(depth + 1) + 'e'.repeat(depth + 1);
+			assert.strictEqual(encodeToString(decode<object>(data, { maxDepth })), data);
 		});
 	});
 
