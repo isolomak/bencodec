@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { decode, encodeToBytes, BencodeDecodeError, BencodeErrorCode } from '../src/index';
+import { decode, encodeToBytes, encodeToString, BencodeDecodeError, BencodeDecodedValue, BencodeErrorCode } from '../src/index';
 import { Bytes } from '../src/bytes';
 
 describe('Bencode decoder tests', () => {
@@ -91,6 +91,24 @@ describe('Bencode decoder tests', () => {
 		});
 	});
 
+	describe('Plain array tests', () => {
+		// The types do not allow number[], but JavaScript code can pass it.
+		const toArray = (text: string): Uint8Array => Array.from(Bytes.fromString(text)) as unknown as Uint8Array;
+
+		test.each([
+			[ 'i9007199254740993e', undefined, 9007199254740992 ],
+			[ 'i-9007199254740993e', { largeIntegersAsBigInt: true }, -9007199254740993n ],
+			[ 'i-0.5e', undefined, 0 ],
+			[ 'd3:fooli42e3:baree', { stringify: true, strict: true }, { foo: [ 42, 'bar' ] }],
+		])('should decode %s from an array of bytes with options: %j', (text, options, expected) => {
+			assert.deepStrictEqual(decode(toArray(text), options), expected);
+		});
+
+		test('should throw BencodeDecodeError with NEGATIVE_ZERO code for an array of bytes', () => {
+			expect(() => decode(toArray('i-0e'))).toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO, position: 4 }));
+		});
+	});
+
 	describe('String tests', () => {
 		test('should decode empty string', () => {
 			const result = decode('0:');
@@ -163,6 +181,10 @@ describe('Bencode decoder tests', () => {
 			expect(() => decode('d-0:i1ee'))
 				.toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO, position: 4 }));
 		});
+
+		test.each([ 'd-0.5:i1ee', 'di-0.5ei1ee' ])('should throw BencodeDecodeError with NEGATIVE_ZERO code for negative fraction as string length: %s', data => {
+			expect(() => decode(data)).toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO }));
+		});
 	});
 
 	describe('Integer tests', () => {
@@ -232,6 +254,125 @@ describe('Bencode decoder tests', () => {
 			assert.strictEqual(decode('i-42.5e'), -42);
 			// -42.9 truncates to -42 (not -43)
 			assert.strictEqual(decode('i-42.9e'), -42);
+		});
+
+		test.each([ 'i-0.5e', 'i-.5e', 'i-0.05e', 'i-0.999e' ])('should truncate negative fraction to zero: %s', data => {
+			assert.strictEqual(decode(data), 0);
+			assert.strictEqual(decode(data, { strict: true }), 0);
+			assert.deepStrictEqual(decode(`l${data}i7ee`), [ 0, 7 ]);
+		});
+
+		test.each([
+			[ 'i9223372036854775807e', 9223372036854776000 ],
+			[ 'i-9223372036854775808e', -9223372036854776000 ],
+			[ 'i+9223372036854775807e', 9223372036854776000 ],
+			[ 'i9223372036854775807.9e', 9223372036854776000 ],
+			[ 'i-9223372036854775807.1.2e', -9223372036854776000 ],
+			[ 'i9007199254740993e', 9007199254740992 ],
+			[ 'i9007199254740995e', 9007199254740996 ],
+			[ `i${'9'.repeat(310)}e`, Infinity ],
+			[ `i-${'9'.repeat(310)}e`, -Infinity ],
+		])('should decode integer beyond the safe range as the nearest number: %s', (data, expected) => {
+			assert.strictEqual(decode(data), expected);
+		});
+
+		test.each([
+			2 ** 53,
+			2 ** 63,
+			-(2 ** 64),
+			1234567890123456800,
+			1e21,
+			1.2345678901234567e+100,
+			Number.MAX_VALUE,
+		])('should decode the number that was encoded: %s', value => {
+			assert.strictEqual(decode(encodeToBytes(value)), value);
+		});
+
+		test('should decode integers at the limits of the safe range exactly', () => {
+			assert.strictEqual(decode('i9007199254740991e'), Number.MAX_SAFE_INTEGER);
+			assert.strictEqual(decode('i-9007199254740991e'), Number.MIN_SAFE_INTEGER);
+		});
+
+		test.each([ 'i-0.0e', 'i-0.e', 'i-.0e', 'i-.e' ])('should throw BencodeDecodeError with NEGATIVE_ZERO code for negative zero with decimal point: %s', data => {
+			expect(() => decode(data)).toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO }));
+		});
+	});
+
+	describe('Large integer tests', () => {
+		const options = { largeIntegersAsBigInt: true };
+
+		test.each([
+			[ 'i9007199254740992e', 9007199254740992n ],
+			[ 'i-9007199254740992e', -9007199254740992n ],
+			[ 'i9007199254740993e', 9007199254740993n ],
+			[ 'i-9223372036854775808e', -9223372036854775808n ],
+			[ 'i18446744073709551615e', 18446744073709551615n ],
+			[ 'i+9223372036854775807e', 9223372036854775807n ],
+			[ 'i9223372036854775807.9e', 9223372036854775807n ],
+			[ 'i-9223372036854775807.1.2e', -9223372036854775807n ],
+			[ 'i+-9223372036854775807e', -9223372036854775807n ],
+		])('should decode integer outside the safe range as bigint: %s', (data, expected) => {
+			assert.strictEqual(decode(data, options), expected);
+		});
+
+		test.each([
+			[ 'i0e', 0 ],
+			[ 'i42e', 42 ],
+			[ 'i-0.5e', 0 ],
+			[ 'i9007199254740991e', Number.MAX_SAFE_INTEGER ],
+			[ 'i-9007199254740991e', Number.MIN_SAFE_INTEGER ],
+			[ 'i9007199254740991.9e', Number.MAX_SAFE_INTEGER ],
+		])('should decode integer inside the safe range as number: %s', (data, expected) => {
+			assert.strictEqual(decode(data, options), expected);
+		});
+
+		test('should decode nested large integers', () => {
+			assert.deepStrictEqual(
+				decode('d1:ali1ei9007199254740993ee1:bd1:ci-9007199254740993eee', { ...options, strict: true }),
+				{ a: [ 1, 9007199254740993n ], b: { c: -9007199254740993n } },
+			);
+		});
+
+		test('should return number when the option is false', () => {
+			assert.strictEqual(decode('i9223372036854775807e', { largeIntegersAsBigInt: false }), 9223372036854776000);
+		});
+
+		test('should keep reporting malformed integers', () => {
+			expect(() => decode('i9007199254740993', options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNEXPECTED_END }));
+			expect(() => decode('i+-9007199254740993e', { ...options, strict: true }))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.INVALID_FORMAT }));
+			expect(() => decode('i-0e', options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO }));
+		});
+
+		test.each([
+			'9007199254740993:a',
+			'di9007199254740993ei1ee',
+		])('should report string length outside the safe range like without the option: %s', data => {
+			const expected = expect.objectContaining({
+				code: BencodeErrorCode.UNEXPECTED_END,
+				message: expect.stringContaining('expected 9007199254740992 bytes for string'),
+			});
+			expect(() => decode(data)).toThrow(expected);
+			expect(() => decode(data, options)).toThrow(expected);
+		});
+
+		test('should decode integer of 4300 digits', () => {
+			const digits = '9'.repeat(4300);
+			assert.strictEqual(decode(`i${digits}e`, options), (10n ** 4300n) - 1n);
+			assert.strictEqual(decode(`i-${digits}.5e`, options), 1n - (10n ** 4300n));
+		});
+
+		test('should throw BencodeDecodeError with MAX_SIZE_EXCEEDED code for integer of more than 4300 digits', () => {
+			const digits = '9'.repeat(4301);
+			expect(() => decode(`li1ei-${digits}ee`, options)).toThrow(expect.objectContaining({
+				name: 'BencodeDecodeError',
+				code: BencodeErrorCode.MAX_SIZE_EXCEEDED,
+				message: expect.stringContaining('Integer length 4301 exceeds maximum 4300 digits'),
+				position: 6,
+			}));
+			assert.strictEqual(decode(`i${digits}e`), Infinity);
 		});
 	});
 
@@ -308,6 +449,49 @@ describe('Bencode decoder tests', () => {
 		test('should decode dictionary with dictionary', () => {
 			const result = decode('d3:bard3:cow4:spamee');
 			assert.deepStrictEqual(result, { bar: { cow: Bytes.fromString('spam') } });
+		});
+	});
+
+	describe('Special dictionary key tests', () => {
+		test('should decode a __proto__ key as an ordinary own property', () => {
+			const result = decode<Record<string, unknown>>('d9:__proto__d8:pollutedi1eee');
+
+			expect(Object.keys(result)).toEqual([ '__proto__' ]);
+			expect(Object.getOwnPropertyDescriptor(result, '__proto__')).toEqual({
+				value: { polluted: 1 },
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
+			expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+			expect(result.polluted).toBeUndefined();
+		});
+
+		test.each([
+			[ '__proto__', 'd9:__proto__0:1:a9:__proto__e' ],
+			[ '__proto__ inside __proto__', 'd9:__proto__d9:__proto__li1eeee' ],
+			[ 'constructor', 'd11:constructor3:fooe' ],
+			[ 'hasOwnProperty', 'd14:hasOwnPropertyi1ee' ],
+			[ 'toString', 'd8:toStringi1ee' ],
+			[ 'several names', 'd16:__defineGetter__i1e9:__proto__i2e11:constructori3e14:hasOwnPropertyi4e8:toStringi5e7:valueOfi6ee' ],
+		])('should re-encode a dictionary to the same bytes with key: %s', (_, text) => {
+			const sorted = Bytes.fromString(text);
+
+			for (const options of [{ }, { stringify: true }, { stringify: true, encoding: 'latin1' as const }]) {
+				assert.deepStrictEqual(encodeToBytes(decode<object>(sorted, options)), sorted);
+			}
+		});
+
+		test('should decode keys that follow a __proto__ key', () => {
+			const result = decode<object>('d9:__proto__0:1:0d9:__proto__0:ee', { stringify: true });
+			assert.deepStrictEqual(Object.keys(result), [ '0', '__proto__' ]);
+			assert.deepStrictEqual(encodeToBytes(result), Bytes.fromString('d1:0d9:__proto__0:e9:__proto__0:e'));
+			assert.deepStrictEqual(encodeToBytes(decode<object>('d9:__proto__0:1:0d9:__proto__0:ee')), encodeToBytes(result));
+		});
+
+		test('should keep the last value of a repeated special key', () => {
+			const result = decode<object>('d9:__proto__i1e9:__proto__i2e8:toStringi3e8:toStringi4ee');
+			assert.deepStrictEqual(Object.entries(result), [[ '__proto__', 2 ], [ 'toString', 4 ]]);
 		});
 	});
 
@@ -398,6 +582,29 @@ describe('Bencode decoder tests', () => {
 			// Keys 'b', 'a' are not in sorted order, with stringify enabled
 			expect(() => decode('d1:bi1e1:ai2ee', { strict: true, stringify: true }))
 				.toThrow('Invalid bencode: dictionary keys must be in sorted order');
+		});
+
+		test('should re-encode keys sorted by their bytes to the same bytes', () => {
+			const data = Bytes.fromString('d4:\uFEFFai1e4:\u{1F600}i2ee');
+
+			for (const options of [{ strict: true }, { strict: true, stringify: true }]) {
+				assert.deepStrictEqual(encodeToBytes(decode<object>(data, options)), data);
+			}
+		});
+
+		test.each([
+			[ 'strict', { strict: true }],
+			[ 'strict and stringify', { strict: true, stringify: true }],
+			[ 'strict and stringify as latin1', { strict: true, stringify: true, encoding: 'latin1' }],
+		] as const)('should compare the raw bytes of keys that are not valid UTF-8 with options: %s', (_, options) => {
+			// d1:<FE>i1e1:<FF>i2ee
+			const sorted = Bytes.fromString('d1:\xFEi1e1:\xFFi2ee', 'latin1');
+			expect(() => decode(sorted, options)).not.toThrow();
+
+			// d1:<FF>i1e3:<EF BF BE>i2ee
+			const unsorted = Bytes.fromString('d1:\xFFi1e3:\xEF\xBF\xBEi2ee', 'latin1');
+			expect(() => decode(unsorted, options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 12 }));
 		});
 
 		test('should throw BencodeDecodeError with TRAILING_DATA code for trailing data after integer in strict mode', () => {
@@ -587,6 +794,95 @@ describe('Bencode decoder tests', () => {
 			// d1:alli1eeee - dict containing list containing list (depth 3)
 			expect(() => decode('d1:alli1eeee', { maxDepth: 2 }))
 				.toThrow('Nesting depth 3 exceeds maximum 2');
+		});
+	});
+
+	describe('Deep nesting tests', () => {
+		const depth = 100_000;
+
+		test('should decode deeply nested lists without maxDepth', () => {
+			let value = decode<unknown>('l'.repeat(depth) + 'i42e' + 'e'.repeat(depth));
+			let levels = 0;
+
+			while (Array.isArray(value) && value.length === 1) {
+				value = value[0];
+				levels++;
+			}
+
+			assert.strictEqual(levels, depth);
+			assert.strictEqual(value, 42);
+		});
+
+		test.each([
+			[ 'lists', 'l', 'e' ],
+			[ 'dictionaries', 'd1:a', 'e' ],
+			[ 'lists and dictionaries', 'd1:al', 'ee' ],
+		])('should re-encode deeply nested %s to the same bytes', (_, start, end) => {
+			const repeats = depth / end.length;
+			const data = Bytes.fromString(start.repeat(repeats) + 'i42e' + end.repeat(repeats));
+
+			for (const options of [{ }, { strict: true, stringify: true }]) {
+				// Buffer.compare avoids a slow element by element comparison of large arrays.
+				assert.strictEqual(Buffer.compare(encodeToBytes(decode<object>(data, options)), data), 0);
+			}
+		});
+
+		test.each([
+			[ 'unterminated lists', 'l'.repeat(depth), BencodeErrorCode.UNEXPECTED_END, depth ],
+			[ 'unterminated dictionaries', 'd1:a'.repeat(depth), BencodeErrorCode.UNEXPECTED_END, depth * 4 ],
+			[ 'an invalid type marker', `${'l'.repeat(depth)}x`, BencodeErrorCode.INVALID_FORMAT, depth ],
+		])('should report the position of an error in deeply nested data: %s', (_, data, code, position) => {
+			expect(() => decode(data)).toThrow(expect.objectContaining({ code, position }));
+		});
+
+		test.each([
+			[ 'no options', undefined ],
+			[ 'maxDepth: undefined', { maxDepth: undefined }],
+		])('should stop at 100,000 levels with %s', (_, options) => {
+			for (const [ level, length ] of [[ 'l', 1 ], [ 'd1:a', 4 ]] as const) {
+				expect(() => decode(level.repeat(depth + 1), options)).toThrow(expect.objectContaining({
+					code: BencodeErrorCode.MAX_DEPTH_EXCEEDED,
+					position: depth * length,
+					message: 'Nesting depth 100001 exceeds maximum 100000',
+				}));
+			}
+		});
+
+		test.each([ depth + 1, Infinity, 0 ])('should decode more than 100,000 levels with maxDepth: %s', maxDepth => {
+			const data = 'l'.repeat(depth + 1) + 'e'.repeat(depth + 1);
+			assert.strictEqual(encodeToString(decode<object>(data, { maxDepth })), data);
+		});
+	});
+
+	describe('Large integers in nested data tests', () => {
+		type Value = BencodeDecodedValue<number | bigint>;
+		const large = '9007199254740993';
+
+		test.each([
+			[ 'a __proto__ entry', `d9:__proto__i${large}ee` ],
+			[ 'a dictionary in a __proto__ entry', `d9:__proto__d9:__proto__i-${large}eee` ],
+			[ 'integer-like and emoji keys', `d2:10i${large}e1:2i-${large}e3:\uFFFFi1e4:\u{1F600}i${large}ee` ],
+			[ 'the last of 100,000 levels', `${'l'.repeat(100_000)}i${large}e${'e'.repeat(100_000)}` ],
+		])('should re-encode large integers to the same bytes in %s', (_, text) => {
+			for (const options of [{ }, { stringify: true, strict: true }]) {
+				const result = decode<Value>(text, { ...options, largeIntegersAsBigInt: true });
+				assert.strictEqual(encodeToString(result), text);
+			}
+		});
+
+		test('should define a __proto__ entry with a bigint value', () => {
+			const result = decode<Record<string, Value>>(`d9:__proto__i${large}ee`, { largeIntegersAsBigInt: true });
+			assert.deepStrictEqual(Object.entries(result), [[ '__proto__', 9007199254740993n ]]);
+			assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+		});
+
+		test('should report errors of large integers in nested data', () => {
+			const options = { largeIntegersAsBigInt: true, maxDepth: 2 };
+			const digits = '9'.repeat(4301);
+			expect(() => decode(`d1:ali${digits}eee`, options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.MAX_SIZE_EXCEEDED, position: 6 }));
+			expect(() => decode(`d1:alli${large}eeee`, options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.MAX_DEPTH_EXCEEDED, position: 5 }));
 		});
 	});
 

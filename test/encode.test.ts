@@ -1,5 +1,6 @@
 import * as assert from 'assert';
-import { encode, encodeToBytes, encodeToString, BencodeEncodeError, BencodeErrorCode } from '../src/index';
+import bencodec, { decode, encode, encodeToBytes, encodeToString, BencodeEncodeError, BencodeErrorCode } from '../src/index';
+import type { BencodeDecodedValue, BencodeEncodableValue, IBencodecOptions, IBencodeEncodeOptions } from '../src/index';
 import { Bytes, ByteEncoding } from '../src/bytes';
 
 describe('Bencode encoder test', () => {
@@ -19,6 +20,20 @@ describe('Bencode encoder test', () => {
 		}
 	});
 
+	test.each([
+		[ 'null', null ],
+		[ 'undefined', undefined ],
+	])('should throw BencodeEncodeError with UNSUPPORTED_TYPE code for top-level %s', (name, value) => {
+		for (const encodeValue of [ encode, encodeToBytes, encodeToString ]) {
+			expect(() => encodeValue(value)).toThrow(BencodeEncodeError);
+			expect(() => encodeValue(value)).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.UNSUPPORTED_TYPE,
+				message: `${name} is unsupported type.`,
+				path: [],
+			}));
+		}
+	});
+
 	test('should include path for unsupported type in nested structure', () => {
 		const obj = {
 			valid: 'data',
@@ -35,6 +50,14 @@ describe('Bencode encoder test', () => {
 			expect((error as BencodeEncodeError).code).toBe(BencodeErrorCode.UNSUPPORTED_TYPE);
 			expect((error as BencodeEncodeError).path).toEqual([ 'nested', 'invalid' ]);
 		}
+	});
+
+	test.each([
+		[ 'a list', { a: [ 1 ], b: Symbol('test') }, [ 'b' ]],
+		[ 'a dictionary', [{ a: 1 }, Symbol('test') ], [ 1 ]],
+		[ 'an empty list', { a: { b: [], c: Symbol('test') } }, [ 'a', 'c' ]],
+	])('should report the path of an unsupported value after %s', (_, data, path) => {
+		expect(() => encode(data)).toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSUPPORTED_TYPE, path }));
 	});
 
 	describe('Uint8Array tests', () => {
@@ -155,6 +178,29 @@ describe('Bencode encoder test', () => {
 			assert.strictEqual(encodeToString(-0.5), 'i0e');
 		});
 
+		test.each([
+			[ 0n, 'i0e' ],
+			[ 42n, 'i42e' ],
+			[ -42n, 'i-42e' ],
+			[ 9007199254740993n, 'i9007199254740993e' ],
+			[ -9223372036854775808n, 'i-9223372036854775808e' ],
+			[ 1000000000000000000001n, 'i1000000000000000000001e' ],
+		])('should encode bigint as plain digits: %s', (value, expected) => {
+			assert.strictEqual(encodeToString(value), expected);
+			assert.deepStrictEqual(encodeToBytes(value), Bytes.fromString(expected));
+			assert.strictEqual(encode(value, { stringify: true }), expected);
+		});
+
+		test('should encode nested bigint', () => {
+			assert.strictEqual(encodeToString({ b: [ 1, 9007199254740993n ], a: 0n }), 'd1:ai0e1:bli1ei9007199254740993eee');
+		});
+
+		test('should encode decoded large integers to the same bytes', () => {
+			const data = 'd1:ai9007199254740991e1:bi9007199254740992e1:cli-9223372036854775808ei18446744073709551615eee';
+			const decoded = decode<BencodeDecodedValue<number | bigint>>(data, { largeIntegersAsBigInt: true });
+			assert.strictEqual(encodeToString(decoded), data);
+		});
+
 		describe.each([
 			[ 'encode', encode ],
 			[ 'encodeToBytes', encodeToBytes ],
@@ -250,6 +296,26 @@ describe('Bencode encoder test', () => {
 		});
 	});
 
+	describe('Dictionary key order tests', () => {
+		// UTF-8 bytes of the keys: EE 80 80, EF BB BF, EF BF BF, F0 9F 98 80
+		test('should sort keys by their UTF-8 bytes', () => {
+			const data = { '\u{1F600}': 4, '\uFFFF': 3, '\uFEFF': 2, '\uE000': 1, z: 0 };
+			const expected = 'd1:zi0e3:\uE000i1e3:\uFEFFi2e3:\uFFFFi3e4:\u{1F600}i4ee';
+
+			assert.deepStrictEqual(encode(data), Bytes.fromString(expected));
+			assert.deepStrictEqual(encodeToBytes(data), Bytes.fromString(expected));
+			assert.strictEqual(encode(data, { stringify: true }), expected);
+			assert.strictEqual(encodeToString(data), expected);
+			assert.strictEqual(encodeToString(data, { encoding: 'latin1' }), Bytes.toString(Bytes.fromString(expected), 'latin1'));
+		});
+
+		test('should sort lone surrogates as the replacement character they are written as', () => {
+			// U+FFFD is written as EF BF BD, which sorts between U+E000 and U+FFFF
+			const data = { '\uFFFF': 3, '\uD800': 2, '\uE000': 1 };
+			assert.strictEqual(encodeToString(data), 'd3:\uE000i1e3:\uFFFDi2e3:\uFFFFi3ee');
+		});
+	});
+
 	test('should stringify encoded data', () => {
 		const result = encode({ bar: [ 'cow', 42 ] }, { stringify: true });
 		assert.deepStrictEqual(result, 'd3:barl3:cowi42eee');
@@ -326,6 +392,42 @@ describe('Bencode encoder test', () => {
 		});
 	});
 
+	describe('Deep nesting tests', () => {
+		const depth = 200_000;
+
+		const nest = (innermost: unknown): unknown[] => {
+			let value = innermost;
+
+			for (let i = 1; i < depth; i++) {
+				value = [ value ];
+			}
+
+			return [ value ];
+		};
+
+		test('should encode deeply nested lists', () => {
+			assert.strictEqual(encodeToString(nest(42)), 'l'.repeat(depth) + 'i42e' + 'e'.repeat(depth));
+		});
+
+		test('should report the path of an unsupported value in deeply nested lists', () => {
+			expect(() => encode(nest(Symbol('test')))).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.UNSUPPORTED_TYPE,
+				path: new Array(depth).fill(0),
+			}));
+		});
+
+		test('should detect a circular reference through deeply nested lists', () => {
+			const inner: unknown[] = [];
+			const outer = nest(inner);
+			inner.push(outer);
+
+			expect(() => encode(outer)).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.CIRCULAR_REFERENCE,
+				path: new Array(depth + 1).fill(0),
+			}));
+		});
+	});
+
 	describe('Type compatibility', () => {
 		test('should accept interfaces without index signatures', () => {
 			// This tests the generic overload that allows typed interfaces
@@ -374,6 +476,49 @@ describe('Bencode encoder test', () => {
 			const config: Config = { required: 'value' };
 			const result = encode(config, { stringify: true });
 			expect(result).toBe('d8:required5:valuee');
+		});
+
+		// The assignments in these tests are checked by the compiler.
+		test('should accept wrappers without bigint as implementations of the exported functions', () => {
+			const wrappedDecode: typeof decode = <Type>(data: Uint8Array | string, options?: IBencodecOptions) => decode<Type>(data, options);
+			const wrappedEncode: typeof encode = (data: BencodeEncodableValue, options?: IBencodecOptions) => encode(data, options);
+			const wrappedToBytes: typeof encodeToBytes = (data: BencodeEncodableValue) => encodeToBytes(data);
+			const wrappedToString: typeof encodeToString = (data: BencodeEncodableValue, options?: IBencodeEncodeOptions) => encodeToString(data, options);
+			const wrapped: typeof bencodec = {
+				...bencodec,
+				encode: (data: BencodeEncodableValue) => encode(data),
+				encodeToBytes: (data: BencodeEncodableValue) => encodeToBytes(data),
+				encodeToString: (data: BencodeEncodableValue) => encodeToString(data),
+			};
+
+			expect(wrappedDecode<number>('i42e')).toBe(42);
+			expect(wrappedEncode([ 42 ], { stringify: true })).toBe('li42ee');
+			expect(wrappedToBytes(42)).toEqual(Bytes.fromString('i42e'));
+			expect(wrappedToString(42)).toBe('i42e');
+			expect(wrapped.encodeToString({ a: 42 })).toBe('d1:ai42ee');
+		});
+
+		test('should keep the parameter and return types of the exported functions', () => {
+			type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+
+			const encodeParameters: Equal<Parameters<typeof encode>, [data: BencodeEncodableValue, options?: IBencodecOptions]> = true;
+			const toBytesParameters: Equal<Parameters<typeof encodeToBytes>, [data: BencodeEncodableValue]> = true;
+			const toStringParameters: Equal<Parameters<typeof encodeToString>, [data: BencodeEncodableValue, options?: IBencodeEncodeOptions]> = true;
+			const encodeResult: Equal<ReturnType<typeof encode>, Uint8Array | string> = true;
+			const toBytesResult: Equal<ReturnType<typeof encodeToBytes>, Uint8Array> = true;
+			const toStringResult: Equal<ReturnType<typeof encodeToString>, string> = true;
+
+			expect([
+				encodeParameters, toBytesParameters, toStringParameters, encodeResult, toBytesResult, toStringResult,
+			]).not.toContain(false);
+		});
+
+		test('should accept bigint values', () => {
+			const value: BencodeEncodableValue<number | bigint> = [ 1, 9007199254740993n ];
+
+			expect(encode(9007199254740993n, { stringify: true })).toBe('i9007199254740993e');
+			expect(encodeToBytes(9007199254740993n)).toEqual(Bytes.fromString('i9007199254740993e'));
+			expect(encodeToString(value)).toBe('li1ei9007199254740993ee');
 		});
 	});
 });

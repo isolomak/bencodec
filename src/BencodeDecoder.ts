@@ -2,6 +2,16 @@ import { BencodeDecodedDictionary, BencodeDecodedList, BencodeDecodedValue, FLAG
 import { BencodeDecodeError, BencodeErrorCode } from './errors';
 import { Bytes } from './bytes';
 
+/** A list or dictionary whose terminating `e` has not been reached yet. */
+interface IOpenContainer {
+	/** The decoded list or dictionary, filled entry by entry */
+	value: BencodeDecodedList<number | bigint> | BencodeDecodedDictionary<number | bigint>;
+	/** Raw bytes of the last dictionary key, for the strict order check */
+	prevBytes: Uint8Array | null;
+	/** Last dictionary key, for error messages */
+	prevKey: string;
+}
+
 /**
  * Stateful decoder for bencode-formatted data.
  *
@@ -51,6 +61,15 @@ import { Bytes } from './bytes';
  */
 export class BencodeDecoder {
 
+	/** Maximum nesting depth when `maxDepth` is not set. Limits the memory that a small input can use. */
+	private static readonly _DEFAULT_MAX_DEPTH = 100_000;
+
+	/**
+	 * Maximum number of digits converted to `bigint`. The conversion time can grow with the
+	 * square of the length, and engines have different maximum `bigint` sizes.
+	 */
+	private static readonly _MAX_BIGINT_DIGITS = 4300;
+
 	/**
 	 * Checks if a byte value represents an ASCII digit (0-9).
 	 *
@@ -64,8 +83,11 @@ export class BencodeDecoder {
 	/** Current position in the buffer */
 	private _index: number;
 
-	/** Current nesting depth for lists and dictionaries */
-	private _currentDepth: number;
+	/**
+	 * Lists and dictionaries being decoded, from the outermost to the innermost.
+	 * They are kept here and not on the call stack, whose size depends on the runtime.
+	 */
+	private readonly _open: IOpenContainer[];
 
 	/** The buffer containing bencode data to decode */
 	private readonly _buffer: Uint8Array;
@@ -99,7 +121,7 @@ export class BencodeDecoder {
 		}
 
 		this._index = 0;
-		this._currentDepth = 0;
+		this._open = [];
 		this._options = options || { };
 		this._buffer = typeof data === 'string'
 			? Bytes.fromString(data)
@@ -152,7 +174,8 @@ export class BencodeDecoder {
 	 * Can be called multiple times to decode concatenated bencode values.
 	 *
 	 * @returns The decoded JavaScript value:
-	 *   - Bencode integers → `number`
+	 *   - Bencode integers → `number`, or `bigint` outside the safe integer range if
+	 *     `largeIntegersAsBigInt: true`
 	 *   - Bencode strings → `Uint8Array` (default) or `string` (if `stringify: true`)
 	 *   - Bencode lists → `BencodeDecodedList`
 	 *   - Bencode dictionaries → `BencodeDecodedDictionary`
@@ -163,8 +186,9 @@ export class BencodeDecoder {
 	 * @throws {BencodeDecodeError} With code `NEGATIVE_ZERO` if negative zero is encountered.
 	 * @throws {BencodeDecodeError} With code `UNSORTED_KEYS` if `strict: true` and dictionary
 	 *   keys are not in lexicographic order.
-	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`.
-	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth`.
+	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`,
+	 *   or if `largeIntegersAsBigInt: true` and an integer has more than 4300 digits.
+	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
 	 *
 	 * @example
 	 * ```typescript
@@ -178,7 +202,26 @@ export class BencodeDecoder {
 	 * }
 	 * ```
 	 */
-	public decode(): BencodeDecodedValue {
+	public decode(): BencodeDecodedValue<number | bigint> {
+		const result = this._decodeValue();
+
+		while (this._open.length > 0) {
+			this._decodeEntries(this._open[this._open.length - 1]);
+		}
+
+		return result;
+	}
+
+	/**
+	 * Decodes the value at the current position.
+	 *
+	 * A list or dictionary is returned empty and added to the open containers.
+	 *
+	 * @returns The decoded value.
+	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if there is no data left.
+	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if an invalid type marker is found.
+	 */
+	private _decodeValue(): BencodeDecodedValue<number | bigint> {
 		if (this._isEOF()) {
 			throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, 'Unexpected end of data');
 		}
@@ -188,15 +231,15 @@ export class BencodeDecoder {
 		}
 
 		if (this._currentChar() === FLAG.INTEGER) {
-			return this._decodeInteger();
+			return this._decodeInteger(true);
 		}
 
 		if (this._currentChar() === FLAG.LIST) {
-			return this._decodeList();
+			return this._openContainer([]);
 		}
 
 		if (this._currentChar() === FLAG.DICTIONARY) {
-			return this._decodeDictionary();
+			return this._openContainer({ });
 		}
 
 		throw this._decodeError(BencodeErrorCode.INVALID_FORMAT, 'Invalid bencode data');
@@ -241,6 +284,24 @@ export class BencodeDecoder {
 	}
 
 	/**
+	 * Sets a dictionary entry as an own property of the decoded object.
+	 *
+	 * `Object.defineProperty` is required for `__proto__`, where assignment changes the prototype.
+	 *
+	 * @param dictionary - The object to change.
+	 * @param key - The dictionary key.
+	 * @param value - The decoded value.
+	 */
+	private static _setEntry(dictionary: BencodeDecodedDictionary<number | bigint>, key: string, value: BencodeDecodedValue<number | bigint>): void {
+		if (key === '__proto__') {
+			Object.defineProperty(dictionary, key, { value, writable: true, enumerable: true, configurable: true });
+		}
+		else {
+			dictionary[key] = value;
+		}
+	}
+
+	/**
 	 * Creates a decode error with position context.
 	 *
 	 * Appends the current buffer position and (if not at EOF) the current character
@@ -272,18 +333,17 @@ export class BencodeDecoder {
 	}
 
 	/**
-	 * Decodes a bencode string value.
+	 * Decodes the raw bytes of a bencode string.
 	 *
 	 * Bencode strings are formatted as `<length>:<content>` where length is a
-	 * non-negative integer. The content is returned as a Uint8Array by default,
-	 * or as a string if the `stringify` option is enabled.
+	 * non-negative integer.
 	 *
-	 * @returns The decoded string as a Uint8Array or string.
+	 * @returns The content of the string.
 	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if length exceeds `maxStringLength`.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if buffer doesn't contain enough bytes.
 	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if length is negative.
 	 */
-	private _decodeString(): Uint8Array | string {
+	private _decodeBytes(): Uint8Array {
 		const lengthStart = this._index;
 		const length = this._decodeInteger();
 
@@ -306,6 +366,20 @@ export class BencodeDecoder {
 			bytes[i] = this._next();
 		}
 
+		return bytes;
+	}
+
+	/**
+	 * Decodes a bencode string value.
+	 *
+	 * The content is returned as a Uint8Array by default, or as a string if the
+	 * `stringify` option is enabled.
+	 *
+	 * @returns The decoded string as a Uint8Array or string.
+	 */
+	private _decodeString(): Uint8Array | string {
+		const bytes = this._decodeBytes();
+
 		return this._options.stringify
 			? Bytes.toString(bytes, this._options.encoding || 'utf8')
 			: bytes;
@@ -319,16 +393,23 @@ export class BencodeDecoder {
 	 *
 	 * **Non-standard extensions:**
 	 * - A leading `+` sign is silently ignored (`i+42e` → `42`)
-	 * - Decimal points cause the fractional part to be discarded (`i3.14e` → `3`)
+	 * - Decimal points cause the fractional part to be discarded (`i3.14e` → `3`, `i-0.5e` → `0`)
 	 *
-	 * @returns The decoded integer value.
+	 * @param isValue - `true` for an integer value, `false` for a string length. A negative
+	 *   fraction such as `-0.5` is truncated to zero only in a value, never in a length.
+	 * @returns The decoded integer. A value outside the safe integer range is a `bigint` if
+	 *   `largeIntegersAsBigInt: true`, otherwise the nearest `number`. A length is always a `number`.
 	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if `strict: true` and the number has
 	 *   no digits or has multiple signs.
 	 * @throws {BencodeDecodeError} With code `LEADING_ZEROS` if the integer has leading zeros.
 	 * @throws {BencodeDecodeError} With code `NEGATIVE_ZERO` if negative zero is encountered.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if the terminating `e` is missing.
+	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if `largeIntegersAsBigInt: true` and
+	 *   a value has more than 4300 digits.
 	 */
-	private _decodeInteger(): number {
+	private _decodeInteger(): number;
+	private _decodeInteger(isValue: true): number | bigint;
+	private _decodeInteger(isValue = false): number | bigint {
 		let sign = 1;
 		let isFloat = false;
 		let integer = 0;
@@ -382,7 +463,14 @@ export class BencodeDecoder {
 		}
 
 		if (sign === -1 && integer === 0) {
-			throw this._decodeError(BencodeErrorCode.NEGATIVE_ZERO, 'Invalid bencode: negative zero is not allowed');
+			const isNegativeFraction = this._buffer
+				.slice(digitsStart, this._index)
+				.some(char => BencodeDecoder._isInteger(char) && char !== 0x30);
+
+			if (!isValue || !isNegativeFraction) {
+				throw this._decodeError(BencodeErrorCode.NEGATIVE_ZERO, 'Invalid bencode: negative zero is not allowed');
+			}
+			sign = 1;
 		}
 
 		if (this._options.strict && digitsStart - signStart > 1) {
@@ -395,91 +483,118 @@ export class BencodeDecoder {
 			throw this._decodeError(BencodeErrorCode.INVALID_FORMAT, 'Invalid bencode: expected a digit');
 		}
 
+		if (isValue && integer > Number.MAX_SAFE_INTEGER) {
+			return this._parseLargeInteger(digitsStart, sign);
+		}
+
 		return integer * sign;
 	}
 
 	/**
-	 * Decodes a bencode list value.
+	 * Parses the integer that ends just before the current position from its digits. Adding up
+	 * digits as a `number` gives rounding errors above `Number.MAX_SAFE_INTEGER`.
 	 *
-	 * Bencode lists are formatted as `l<items>e` where items are any valid
-	 * bencode values. Lists can be nested and contain mixed types.
-	 *
-	 * @returns The decoded list as a JavaScript array.
-	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth`.
-	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if the terminating `e` is missing.
+	 * @param digitsStart - The position of the first digit.
+	 * @param sign - `1` or `-1`.
+	 * @returns The exact `bigint` if `largeIntegersAsBigInt: true`, otherwise the nearest `number`.
+	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if the `bigint` would have more
+	 *   than 4300 digits.
 	 */
-	private _decodeList(): BencodeDecodedList {
-		this._currentDepth++;
-		if (this._options.maxDepth && this._currentDepth > this._options.maxDepth) {
-			throw new BencodeDecodeError(BencodeErrorCode.MAX_DEPTH_EXCEEDED, `Nesting depth ${this._currentDepth} exceeds maximum ${this._options.maxDepth}`, this._index);
+	private _parseLargeInteger(digitsStart: number, sign: number): number | bigint {
+		const end = this._index - 1;
+		// JavaScript code can pass a plain array of bytes, which has no subarray().
+		const bytes = Bytes.isBytes(this._buffer)
+			? this._buffer.subarray(digitsStart, end)
+			: new Uint8Array((this._buffer as number[]).slice(digitsStart, end));
+		const [ digits ] = Bytes.toString(bytes).split('.', 1);
+
+		if (!this._options.largeIntegersAsBigInt) {
+			return Number(digits) * sign;
 		}
 
-		const acc = [];
-		// skip LIST flag
-		this._next();
-
-		while (!this._isEOF() && this._currentChar() !== FLAG.END) {
-			acc.push(this.decode());
+		if (digits.length > BencodeDecoder._MAX_BIGINT_DIGITS) {
+			throw new BencodeDecodeError(BencodeErrorCode.MAX_SIZE_EXCEEDED, `Integer length ${digits.length} exceeds maximum ${BencodeDecoder._MAX_BIGINT_DIGITS} digits`, digitsStart);
 		}
 
-		if (this._isEOF()) {
-			this._currentDepth--;
-			throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, 'Unexpected end of data: expected \'e\' to terminate list');
-		}
-		// skip END flag
-		this._next();
-		this._currentDepth--;
-
-		return acc;
+		return BigInt(digits) * BigInt(sign);
 	}
 
 	/**
-	 * Decodes a bencode dictionary value.
+	 * Starts decoding a list or dictionary.
 	 *
-	 * Bencode dictionaries are formatted as `d<key><value>...e` where keys are
-	 * bencode strings and values are any valid bencode values. According to the
-	 * specification, keys must be in sorted lexicographic order, but this is only
-	 * enforced when `strict: true`.
+	 * @param value - The empty list or dictionary to fill.
+	 * @returns The same `value`.
+	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
+	 */
+	private _openContainer<Container extends IOpenContainer['value']>(value: Container): Container {
+		const depth = this._open.length + 1;
+		const maxDepth = this._options.maxDepth ?? BencodeDecoder._DEFAULT_MAX_DEPTH;
+		if (maxDepth && depth > maxDepth) {
+			throw new BencodeDecodeError(BencodeErrorCode.MAX_DEPTH_EXCEEDED, `Nesting depth ${depth} exceeds maximum ${maxDepth}`, this._index);
+		}
+
+		// skip LIST or DICTIONARY flag
+		this._next();
+		this._open.push({ value, prevBytes: null, prevKey: '' });
+
+		return value;
+	}
+
+	/**
+	 * Decodes entries of the innermost open list or dictionary until it is closed or a
+	 * nested one is opened.
 	 *
-	 * @returns The decoded dictionary as a JavaScript object.
-	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth`.
-	 * @throws {BencodeDecodeError} With code `UNSORTED_KEYS` if `strict: true` and keys are not sorted.
+	 * Lists are formatted as `l<items>e` and dictionaries as `d<key><value>...e`.
+	 *
+	 * @param container - The innermost open container.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if the terminating `e` is missing.
 	 */
-	private _decodeDictionary(): BencodeDecodedDictionary {
-		this._currentDepth++;
-		if (this._options.maxDepth && this._currentDepth > this._options.maxDepth) {
-			throw new BencodeDecodeError(BencodeErrorCode.MAX_DEPTH_EXCEEDED, `Nesting depth ${this._currentDepth} exceeds maximum ${this._options.maxDepth}`, this._index);
-		}
+	private _decodeEntries(container: IOpenContainer): void {
+		const { value } = container;
+		const depth = this._open.length;
 
-		const acc: BencodeDecodedDictionary = { };
-		let prevKey: Uint8Array | null = null;
-		// skip DICTIONARY flag
-		this._next();
-
-		while (!this._isEOF() && this._currentChar() !== FLAG.END) {
-			const key = this._decodeString();
-			const keyBytes = Bytes.isBytes(key) ? key : Bytes.fromString(key);
-
-			if (this._options.strict && prevKey !== null && Bytes.compare(prevKey, keyBytes) >= 0) {
-				const keyStr = typeof key === 'string' ? key : Bytes.toString(key);
-				const prevKeyStr = Bytes.toString(prevKey);
-				throw this._decodeError(BencodeErrorCode.UNSORTED_KEYS, `Invalid bencode: dictionary keys must be in sorted order (key '${keyStr}' after '${prevKeyStr}')`);
+		while (this._open.length === depth) {
+			if (this._isEOF()) {
+				throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, `Unexpected end of data: expected 'e' to terminate ${Array.isArray(value) ? 'list' : 'dictionary'}`);
 			}
 
-			prevKey = keyBytes;
-			acc[typeof key === 'string' ? key : Bytes.toString(key)] = this.decode();
+			if (this._currentChar() === FLAG.END) {
+				this._next();
+				this._open.pop();
+			}
+			else if (Array.isArray(value)) {
+				value.push(this._decodeValue());
+			}
+			else {
+				const key = this._decodeKey(container);
+				BencodeDecoder._setEntry(value, key, this._decodeValue());
+			}
+		}
+	}
+
+	/**
+	 * Decodes a dictionary key.
+	 *
+	 * According to the specification, keys must be in sorted lexicographic order,
+	 * but this is only enforced when `strict: true`.
+	 *
+	 * @param container - The open dictionary that the key belongs to.
+	 * @returns The decoded key.
+	 * @throws {BencodeDecodeError} With code `UNSORTED_KEYS` if `strict: true` and keys are not sorted.
+	 */
+	private _decodeKey(container: IOpenContainer): string {
+		const { prevBytes, prevKey } = container;
+		const bytes = this._decodeBytes();
+		const key = Bytes.toString(bytes, (this._options.stringify && this._options.encoding) || 'utf8');
+
+		if (this._options.strict && prevBytes !== null && Bytes.compare(prevBytes, bytes) >= 0) {
+			throw this._decodeError(BencodeErrorCode.UNSORTED_KEYS, `Invalid bencode: dictionary keys must be in sorted order (key '${key}' after '${prevKey}')`);
 		}
 
-		if (this._isEOF()) {
-			this._currentDepth--;
-			throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, 'Unexpected end of data: expected \'e\' to terminate dictionary');
-		}
-		// skip END flag
-		this._next();
-		this._currentDepth--;
+		container.prevBytes = bytes;
+		container.prevKey = key;
 
-		return acc;
+		return key;
 	}
 
 }
