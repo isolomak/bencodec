@@ -52,6 +52,14 @@ describe('Bencode encoder test', () => {
 		}
 	});
 
+	test.each([
+		[ 'a list', { a: [ 1 ], b: Symbol('test') }, [ 'b' ]],
+		[ 'a dictionary', [{ a: 1 }, Symbol('test') ], [ 1 ]],
+		[ 'an empty list', { a: { b: [], c: Symbol('test') } }, [ 'a', 'c' ]],
+	])('should report the path of an unsupported value after %s', (_, data, path) => {
+		expect(() => encode(data)).toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSUPPORTED_TYPE, path }));
+	});
+
 	describe('Uint8Array tests', () => {
 		test('should encode empty Uint8Array', () => {
 			const result = encode(Bytes.fromString(''));
