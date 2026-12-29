@@ -62,6 +62,20 @@ export interface IBencodecOptions {
 	 * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds this limit
 	 */
 	maxDepth?: number;
+
+	/**
+	 * When `true`, integers outside `Number.MIN_SAFE_INTEGER`..`Number.MAX_SAFE_INTEGER` are
+	 * decoded as `bigint` without loss. Integers inside the range are always decoded as `number`.
+	 *
+	 * When `false`, integers outside the range are rounded to the nearest `number`, which is
+	 * `Infinity` or `-Infinity` for integers beyond `Number.MAX_VALUE`.
+	 *
+	 * Only applies to decoding operations. The encoder accepts both `number` and `bigint`.
+	 *
+	 * @default false
+	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if an integer has more than 4300 digits
+	 */
+	largeIntegersAsBigInt?: boolean;
 }
 
 /**
@@ -92,29 +106,40 @@ export enum FLAG {
 /**
  * A decoded bencode list (array of decoded values).
  *
+ * @typeParam Integer - The type of decoded integers, see {@link BencodeDecodedValue}.
+ *
  * @see {@link BencodeDecodedValue} for possible element types
  */
-export type BencodeDecodedList = Array<BencodeDecodedValue>;
+export type BencodeDecodedList<Integer = number> = Array<BencodeDecodedValue<Integer>>;
 
 /**
  * A decoded bencode dictionary (object with string keys and decoded values).
  *
  * Keys are always strings (decoded from bencode byte strings).
  *
+ * @typeParam Integer - The type of decoded integers, see {@link BencodeDecodedValue}.
+ *
  * @see {@link BencodeDecodedValue} for possible value types
  */
-export type BencodeDecodedDictionary = { [key: string]: BencodeDecodedValue };
+export type BencodeDecodedDictionary<Integer = number> = { [key: string]: BencodeDecodedValue<Integer> };
 
 /**
  * Union type representing all possible values returned by the decoder.
  *
- * - `number` - Decoded bencode integers
+ * - `Integer` - Decoded bencode integers
  * - `Uint8Array` - Decoded bencode strings (when `stringify: false`, the default)
  * - `string` - Decoded bencode strings (when `stringify: true`)
  * - `BencodeDecodedList` - Decoded bencode lists
  * - `BencodeDecodedDictionary` - Decoded bencode dictionaries
+ *
+ * @typeParam Integer - The type of decoded integers. Defaults to `number`. Use `number | bigint`
+ *   for values decoded with `largeIntegersAsBigInt: true`.
  */
-export type BencodeDecodedValue = number | Uint8Array | string | BencodeDecodedList | BencodeDecodedDictionary;
+export type BencodeDecodedValue<Integer = number> = Integer
+	| Uint8Array
+	| string
+	| BencodeDecodedList<Integer>
+	| BencodeDecodedDictionary<Integer>;
 
 /**
  * An encodable list (array of encodable values).

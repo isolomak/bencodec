@@ -280,6 +280,84 @@ describe('Bencode decoder tests', () => {
 		});
 	});
 
+	describe('Large integer tests', () => {
+		const options = { largeIntegersAsBigInt: true };
+
+		test.each([
+			[ 'i9007199254740992e', 9007199254740992n ],
+			[ 'i-9007199254740992e', -9007199254740992n ],
+			[ 'i9007199254740993e', 9007199254740993n ],
+			[ 'i-9223372036854775808e', -9223372036854775808n ],
+			[ 'i18446744073709551615e', 18446744073709551615n ],
+			[ 'i+9223372036854775807e', 9223372036854775807n ],
+			[ 'i9223372036854775807.9e', 9223372036854775807n ],
+			[ 'i-9223372036854775807.1.2e', -9223372036854775807n ],
+			[ 'i+-9223372036854775807e', -9223372036854775807n ],
+		])('should decode integer outside the safe range as bigint: %s', (data, expected) => {
+			assert.strictEqual(decode(data, options), expected);
+		});
+
+		test.each([
+			[ 'i0e', 0 ],
+			[ 'i42e', 42 ],
+			[ 'i-0.5e', 0 ],
+			[ 'i9007199254740991e', Number.MAX_SAFE_INTEGER ],
+			[ 'i-9007199254740991e', Number.MIN_SAFE_INTEGER ],
+			[ 'i9007199254740991.9e', Number.MAX_SAFE_INTEGER ],
+		])('should decode integer inside the safe range as number: %s', (data, expected) => {
+			assert.strictEqual(decode(data, options), expected);
+		});
+
+		test('should decode nested large integers', () => {
+			assert.deepStrictEqual(
+				decode('d1:ali1ei9007199254740993ee1:bd1:ci-9007199254740993eee', { ...options, strict: true }),
+				{ a: [ 1, 9007199254740993n ], b: { c: -9007199254740993n } },
+			);
+		});
+
+		test('should return number when the option is false', () => {
+			assert.strictEqual(decode('i9223372036854775807e', { largeIntegersAsBigInt: false }), 9223372036854776000);
+		});
+
+		test('should keep reporting malformed integers', () => {
+			expect(() => decode('i9007199254740993', options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNEXPECTED_END }));
+			expect(() => decode('i+-9007199254740993e', { ...options, strict: true }))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.INVALID_FORMAT }));
+			expect(() => decode('i-0e', options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO }));
+		});
+
+		test.each([
+			'9007199254740993:a',
+			'di9007199254740993ei1ee',
+		])('should report string length outside the safe range like without the option: %s', data => {
+			const expected = expect.objectContaining({
+				code: BencodeErrorCode.UNEXPECTED_END,
+				message: expect.stringContaining('expected 9007199254740992 bytes for string'),
+			});
+			expect(() => decode(data)).toThrow(expected);
+			expect(() => decode(data, options)).toThrow(expected);
+		});
+
+		test('should decode integer of 4300 digits', () => {
+			const digits = '9'.repeat(4300);
+			assert.strictEqual(decode(`i${digits}e`, options), (10n ** 4300n) - 1n);
+			assert.strictEqual(decode(`i-${digits}.5e`, options), 1n - (10n ** 4300n));
+		});
+
+		test('should throw BencodeDecodeError with MAX_SIZE_EXCEEDED code for integer of more than 4300 digits', () => {
+			const digits = '9'.repeat(4301);
+			expect(() => decode(`li1ei-${digits}ee`, options)).toThrow(expect.objectContaining({
+				name: 'BencodeDecodeError',
+				code: BencodeErrorCode.MAX_SIZE_EXCEEDED,
+				message: expect.stringContaining('Integer length 4301 exceeds maximum 4300 digits'),
+				position: 6,
+			}));
+			assert.strictEqual(decode(`i${digits}e`), Infinity);
+		});
+	});
+
 	describe('List tests', () => {
 		test('should decode empty list', () => {
 			const result = decode('le') as Array<unknown>;

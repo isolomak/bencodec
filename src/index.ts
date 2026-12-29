@@ -22,7 +22,8 @@ export * from './errors';
  * @param options - Configuration options for decoding behavior.
  *
  * @returns The decoded JavaScript value. The return type depends on the bencode data:
- *   - Bencode integers → `number`
+ *   - Bencode integers → `number`, or `bigint` outside the safe integer range if
+ *     `largeIntegersAsBigInt: true`
  *   - Bencode strings → `Uint8Array` (default) or `string` (if `stringify: true`)
  *   - Bencode lists → `Array`
  *   - Bencode dictionaries → `Object`
@@ -36,7 +37,8 @@ export * from './errors';
  *   are not in lexicographic order.
  * @throws {BencodeDecodeError} With code `TRAILING_DATA` if `strict: true` and extra data
  *   follows the decoded value.
- * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`.
+ * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`,
+ *   or if `largeIntegersAsBigInt: true` and an integer has more than 4300 digits.
  * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth`.
  *
  * @example
@@ -57,6 +59,9 @@ export * from './errors';
  *
  * // Decode a dictionary
  * decode('d3:fooi42ee', { stringify: true });  // { foo: 42 }
+ *
+ * // Keep integers beyond 53 bits exact
+ * decode('i9007199254740993e', { largeIntegersAsBigInt: true });  // 9007199254740993n
  *
  * // Use strict mode for validation
  * decode('i42eextra', { strict: true });  // throws TRAILING_DATA error

@@ -138,6 +138,25 @@ encode(42);                        // Returns Uint8Array
 encode({ foo: 'bar' }, { stringify: true });  // Returns string
 ```
 
+### Large Integers
+
+By default, integers outside `Number.MIN_SAFE_INTEGER`..`Number.MAX_SAFE_INTEGER` are rounded to the nearest `number`. Set `largeIntegersAsBigInt` to get them as `bigint` without loss. Integers inside the range are always returned as `number`.
+
+```typescript
+decode('i9007199254740993e');  // 9007199254740992 (rounded)
+
+decode('i9007199254740993e', { largeIntegersAsBigInt: true });  // 9007199254740993n
+decode('i42e', { largeIntegersAsBigInt: true });  // 42
+```
+
+With this option, an integer of more than 4300 digits throws `MAX_SIZE_EXCEEDED`, because converting a very long integer to `bigint` can block the process. The option does not affect string lengths.
+
+In TypeScript, pass the integer type to `BencodeDecodedValue`:
+
+```typescript
+decode<BencodeDecodedValue<number | bigint>>(buffer, { largeIntegersAsBigInt: true });
+```
+
 ### Default Export
 
 ```typescript
@@ -168,6 +187,9 @@ interface IBencodecOptions {
 
   /** Maximum nesting depth - security limit */
   maxDepth?: number;
+
+  /** Return integers outside the safe integer range as bigint (default: false) */
+  largeIntegersAsBigInt?: boolean;
 }
 ```
 
@@ -263,7 +285,7 @@ import {
 | `UNSORTED_KEYS` | Dictionary keys not sorted (strict mode) |
 | `TRAILING_DATA` | Extra data after valid bencode (strict mode) |
 | `MAX_DEPTH_EXCEEDED` | Nesting depth exceeds limit |
-| `MAX_SIZE_EXCEEDED` | String length exceeds limit |
+| `MAX_SIZE_EXCEEDED` | String length exceeds limit, or integer has more than 4300 digits (`largeIntegersAsBigInt`) |
 | `UNSUPPORTED_TYPE` | Attempted to encode unsupported type, `NaN` or `Infinity` |
 | `CIRCULAR_REFERENCE` | Circular reference detected |
 
