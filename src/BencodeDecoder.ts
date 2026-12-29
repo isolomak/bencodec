@@ -206,7 +206,7 @@ export class BencodeDecoder {
 		const result = this._decodeValue();
 
 		while (this._open.length > 0) {
-			this._decodeNext(this._open[this._open.length - 1]);
+			this._decodeEntries(this._open[this._open.length - 1]);
 		}
 
 		return result;
@@ -536,30 +536,34 @@ export class BencodeDecoder {
 	}
 
 	/**
-	 * Decodes the next entry of the innermost open list or dictionary, or closes it.
+	 * Decodes entries of the innermost open list or dictionary until it is closed or a
+	 * nested one is opened.
 	 *
 	 * Lists are formatted as `l<items>e` and dictionaries as `d<key><value>...e`.
 	 *
 	 * @param container - The innermost open container.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if the terminating `e` is missing.
 	 */
-	private _decodeNext(container: IOpenContainer): void {
+	private _decodeEntries(container: IOpenContainer): void {
 		const { value } = container;
+		const depth = this._open.length;
 
-		if (this._isEOF()) {
-			throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, `Unexpected end of data: expected 'e' to terminate ${Array.isArray(value) ? 'list' : 'dictionary'}`);
-		}
+		while (this._open.length === depth) {
+			if (this._isEOF()) {
+				throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, `Unexpected end of data: expected 'e' to terminate ${Array.isArray(value) ? 'list' : 'dictionary'}`);
+			}
 
-		if (this._currentChar() === FLAG.END) {
-			this._next();
-			this._open.pop();
-		}
-		else if (Array.isArray(value)) {
-			value.push(this._decodeValue());
-		}
-		else {
-			const key = this._decodeKey(container);
-			BencodeDecoder._setEntry(value, key, this._decodeValue());
+			if (this._currentChar() === FLAG.END) {
+				this._next();
+				this._open.pop();
+			}
+			else if (Array.isArray(value)) {
+				value.push(this._decodeValue());
+			}
+			else {
+				const key = this._decodeKey(container);
+				BencodeDecoder._setEntry(value, key, this._decodeValue());
+			}
 		}
 	}
 
