@@ -175,7 +175,7 @@ export class BencodeEncoder {
 		if (typeof data === 'string') {
 			return this._encodeString(data);
 		}
-		if (typeof data === 'object') {
+		if (typeof data === 'object' && data !== null) {
 			const dictionary = data as BencodeEncodableDictionary;
 
 			return this._openContainer(dictionary, BencodeEncoder._sortKeys(Object.keys(dictionary)));
@@ -183,7 +183,7 @@ export class BencodeEncoder {
 
 		throw new BencodeEncodeError(
 			BencodeErrorCode.UNSUPPORTED_TYPE,
-			`${typeof data} is unsupported type.`,
+			`${data === null ? 'null' : typeof data} is unsupported type.`,
 			[ ...this._path ],
 		);
 	}

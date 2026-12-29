@@ -19,6 +19,20 @@ describe('Bencode encoder test', () => {
 		}
 	});
 
+	test.each([
+		[ 'null', null ],
+		[ 'undefined', undefined ],
+	])('should throw BencodeEncodeError with UNSUPPORTED_TYPE code for top-level %s', (name, value) => {
+		for (const encodeValue of [ encode, encodeToBytes, encodeToString ]) {
+			expect(() => encodeValue(value)).toThrow(BencodeEncodeError);
+			expect(() => encodeValue(value)).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.UNSUPPORTED_TYPE,
+				message: `${name} is unsupported type.`,
+				path: [],
+			}));
+		}
+	});
+
 	test('should include path for unsupported type in nested structure', () => {
 		const obj = {
 			valid: 'data',

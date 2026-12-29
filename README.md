@@ -359,7 +359,7 @@ For maximum compatibility, bencodec handles some edge cases beyond the strict sp
 | Plus sign in integers | Leading `+` is silently ignored (`i+42e` -> `42`) |
 | Float truncation | Decimal numbers truncated toward zero |
 | Boolean encoding | Booleans encoded as integers (`true` -> `i1e`) |
-| Null/undefined | Silently skipped in lists and dictionaries |
+| Null/undefined | Silently skipped in lists and dictionaries. At the top level, encoding throws `UNSUPPORTED_TYPE` |
 
 ## License
 
