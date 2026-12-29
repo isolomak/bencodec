@@ -31,6 +31,7 @@ import { Bytes } from './bytes';
  *
  * **Supported JavaScript types:**
  * - `number` - Encoded as bencode integer (floats truncated toward zero)
+ * - `bigint` - Encoded as bencode integer
  * - `boolean` - Encoded as bencode integer (`true` → `i1e`, `false` → `i0e`)
  * - `string` - Encoded as bencode string
  * - `Uint8Array` / `ArrayBuffer` / `ArrayBufferView` - Encoded as bencode string (raw bytes)
@@ -40,7 +41,7 @@ import { Bytes } from './bytes';
  *
  * **Error handling:**
  * - Circular references are detected and throw `CIRCULAR_REFERENCE` errors
- * - Unsupported values (functions, symbols, BigInt, `NaN`, `Infinity`) throw `UNSUPPORTED_TYPE` errors
+ * - Unsupported values (functions, symbols, `NaN`, `Infinity`) throw `UNSUPPORTED_TYPE` errors
  */
 export class BencodeEncoder {
 
@@ -100,7 +101,7 @@ export class BencodeEncoder {
 	 * @returns The bencode-encoded data as a Uint8Array (default) or string (if `stringify: true`).
 	 *
 	 * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
-	 *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
+	 *   unsupported type (e.g., functions, symbols) or a non-finite number.
 	 * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
 	 *   circular references.
 	 *
@@ -114,7 +115,7 @@ export class BencodeEncoder {
 	 * encoder.encode({ a: 1 });        // Uint8Array [...] ('d1:ai1ee')
 	 * ```
 	 */
-	public encode(data: BencodeEncodableValue): Uint8Array | string {
+	public encode(data: BencodeEncodableValue<number | bigint>): Uint8Array | string {
 		this._encodeType(data);
 
 		return this._options.stringify
@@ -132,7 +133,7 @@ export class BencodeEncoder {
 	 * @param data - The value to encode.
 	 * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` for unsupported types.
 	 */
-	private _encodeType(data: BencodeEncodableValue): void {
+	private _encodeType(data: BencodeEncodableValue<number | bigint>): void {
 		if (Bytes.isBytes(data)) {
 			return this._encodeBytes(data);
 		}
@@ -148,14 +149,14 @@ export class BencodeEncoder {
 		if (typeof data === 'boolean') {
 			return this._encodeInteger(data ? 1 : 0);
 		}
-		if (typeof data === 'number') {
+		if (typeof data === 'number' || typeof data === 'bigint') {
 			return this._encodeInteger(data);
 		}
 		if (typeof data === 'string') {
 			return this._encodeString(data);
 		}
 		if (typeof data === 'object') {
-			return this._encodeDictionary(data as BencodeEncodableDictionary);
+			return this._encodeDictionary(data as BencodeEncodableDictionary<number | bigint>);
 		}
 
 		throw new BencodeEncodeError(
@@ -199,16 +200,16 @@ export class BencodeEncoder {
 	}
 
 	/**
-	 * Encodes a number as a bencode integer.
+	 * Encodes a number or bigint as a bencode integer.
 	 *
 	 * Bencode integers are formatted as `i<number>e`. Floating-point numbers are
 	 * truncated toward zero (not rounded) before encoding.
 	 *
-	 * @param data - The number to encode.
+	 * @param data - The number or bigint to encode.
 	 * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` for `NaN` and infinite numbers.
 	 */
-	private _encodeInteger(data: number): void {
-		if (!Number.isFinite(data)) {
+	private _encodeInteger(data: number | bigint): void {
+		if (typeof data === 'number' && !Number.isFinite(data)) {
 			throw new BencodeEncodeError(
 				BencodeErrorCode.UNSUPPORTED_TYPE,
 				`${data} is not a finite number.`,
@@ -216,9 +217,9 @@ export class BencodeEncoder {
 			);
 		}
 
-		const integer = Math.trunc(data);
+		const integer = typeof data === 'bigint' ? data : Math.trunc(data);
 		// String() switches to exponent notation at 1e21, BigInt always prints plain digits.
-		const digits = Math.abs(integer) < 1e21
+		const digits = typeof integer === 'bigint' || Math.abs(integer) < 1e21
 			? String(integer)
 			: String(BigInt(integer));
 
@@ -240,7 +241,7 @@ export class BencodeEncoder {
 	 * @param data - The array to encode.
 	 * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the array was already visited.
 	 */
-	private _encodeList(data: BencodeEncodableList): void {
+	private _encodeList(data: BencodeEncodableList<number | bigint>): void {
 		if (this._visited.has(data)) {
 			throw new BencodeEncodeError(
 				BencodeErrorCode.CIRCULAR_REFERENCE,
@@ -278,7 +279,7 @@ export class BencodeEncoder {
 	 * @param data - The object to encode.
 	 * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the object was already visited.
 	 */
-	private _encodeDictionary(data: BencodeEncodableDictionary): void {
+	private _encodeDictionary(data: BencodeEncodableDictionary<number | bigint>): void {
 		if (this._visited.has(data)) {
 			throw new BencodeEncodeError(
 				BencodeErrorCode.CIRCULAR_REFERENCE,

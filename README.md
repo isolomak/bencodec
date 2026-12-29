@@ -151,10 +151,18 @@ decode('i42e', { largeIntegersAsBigInt: true });  // 42
 
 With this option, an integer of more than 4300 digits throws `MAX_SIZE_EXCEEDED`, because converting a very long integer to `bigint` can block the process. The option does not affect string lengths.
 
-In TypeScript, pass the integer type to `BencodeDecodedValue`:
+The encoder accepts `bigint` without an option, so decoded values encode back to the same integers:
+
+```typescript
+encodeToString(9007199254740993n);  // 'i9007199254740993e'
+```
+
+In TypeScript, `BencodeDecodedValue` and `BencodeEncodableValue` contain only `number` integers by default. Pass the integer type to include `bigint`:
 
 ```typescript
 decode<BencodeDecodedValue<number | bigint>>(buffer, { largeIntegersAsBigInt: true });
+
+const data: BencodeEncodableValue<number | bigint> = [1, 9007199254740993n];
 ```
 
 ### Default Export

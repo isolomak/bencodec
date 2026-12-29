@@ -144,9 +144,11 @@ export type BencodeDecodedValue<Integer = number> = Integer
 /**
  * An encodable list (array of encodable values).
  *
+ * @typeParam Integer - The type of encodable integers, see {@link BencodeEncodableValue}.
+ *
  * @see {@link BencodeEncodableValue} for possible element types
  */
-export type BencodeEncodableList = Array<BencodeEncodableValue>;
+export type BencodeEncodableList<Integer = number> = Array<BencodeEncodableValue<Integer>>;
 
 /**
  * An encodable dictionary (object with string keys and encodable values).
@@ -154,15 +156,18 @@ export type BencodeEncodableList = Array<BencodeEncodableValue>;
  * Keys will be automatically sorted lexicographically during encoding
  * to comply with the bencode specification.
  *
+ * @typeParam Integer - The type of encodable integers, see {@link BencodeEncodableValue}.
+ *
  * @see {@link BencodeEncodableValue} for possible value types
  */
-export type BencodeEncodableDictionary = { [key: string]: BencodeEncodableValue };
+export type BencodeEncodableDictionary<Integer = number> = { [key: string]: BencodeEncodableValue<Integer> };
 
 /**
  * Union type representing all JavaScript values that can be encoded to bencode.
  *
  * **Supported types and their encoding:**
  * - `number` - Encoded as bencode integer. Floats are truncated toward zero.
+ * - `bigint` - Encoded as bencode integer. Requires `Integer` to include `bigint`.
  * - `boolean` - Encoded as bencode integer (`true` → `i1e`, `false` → `i0e`)
  * - `string` - Encoded as bencode string (UTF-8 byte length prefix)
  * - `Uint8Array` - Encoded as bencode string (raw bytes)
@@ -171,6 +176,9 @@ export type BencodeEncodableDictionary = { [key: string]: BencodeEncodableValue 
  * - `BencodeEncodableList` - Encoded as bencode list
  * - `BencodeEncodableDictionary` - Encoded as bencode dictionary
  * - `null` / `undefined` - Silently skipped in lists and dictionaries
+ *
+ * @typeParam Integer - The type of encodable integers. Defaults to `number`. Use
+ *   `number | bigint` for data that can contain `bigint`.
  *
  * @example
  * ```typescript
@@ -182,14 +190,14 @@ export type BencodeEncodableDictionary = { [key: string]: BencodeEncodableValue 
  * encode({ a: 1, b: 2 });  // 'd1:ai1e1:bi2ee'
  * ```
  */
-export type BencodeEncodableValue = number
+export type BencodeEncodableValue<Integer = number> = Integer
 	| boolean
 	| string
 	| Uint8Array
 	| ArrayBuffer
 	| ArrayBufferView
-	| BencodeEncodableList
-	| BencodeEncodableDictionary
+	| BencodeEncodableList<Integer>
+	| BencodeEncodableDictionary<Integer>
 	| null
 	| undefined;
 
