@@ -241,6 +241,24 @@ export class BencodeDecoder {
 	}
 
 	/**
+	 * Sets a dictionary entry as an own property of the decoded object.
+	 *
+	 * `Object.defineProperty` is required for `__proto__`, where assignment changes the prototype.
+	 *
+	 * @param dictionary - The object to change.
+	 * @param key - The dictionary key.
+	 * @param value - The decoded value.
+	 */
+	private static _setEntry(dictionary: BencodeDecodedDictionary, key: string, value: BencodeDecodedValue): void {
+		if (key === '__proto__') {
+			Object.defineProperty(dictionary, key, { value, writable: true, enumerable: true, configurable: true });
+		}
+		else {
+			dictionary[key] = value;
+		}
+	}
+
+	/**
 	 * Creates a decode error with position context.
 	 *
 	 * Appends the current buffer position and (if not at EOF) the current character
@@ -468,7 +486,7 @@ export class BencodeDecoder {
 			}
 
 			prevKey = keyBytes;
-			acc[typeof key === 'string' ? key : Bytes.toString(key)] = this.decode();
+			BencodeDecoder._setEntry(acc, typeof key === 'string' ? key : Bytes.toString(key), this.decode());
 		}
 
 		if (this._isEOF()) {
