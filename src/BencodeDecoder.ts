@@ -315,6 +315,8 @@ export class BencodeDecoder {
 	 * - Decimal points cause the fractional part to be discarded (`i3.14e` → `3`)
 	 *
 	 * @returns The decoded integer value.
+	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if `strict: true` and the number has
+	 *   no digits or has multiple signs.
 	 * @throws {BencodeDecodeError} With code `LEADING_ZEROS` if the integer has leading zeros.
 	 * @throws {BencodeDecodeError} With code `NEGATIVE_ZERO` if negative zero is encountered.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if the terminating `e` is missing.
@@ -324,11 +326,14 @@ export class BencodeDecoder {
 		let isFloat = false;
 		let integer = 0;
 		let isBencodeInteger = false;
+		let hasDigits = false;
 
 		if (this._currentChar() === FLAG.INTEGER) {
 			this._index++;
 			isBencodeInteger = true;
 		}
+
+		const signStart = this._index;
 
 		if (this._currentChar() === FLAG.PLUS) {
 			this._index++;
@@ -344,9 +349,14 @@ export class BencodeDecoder {
 			throw this._decodeError(BencodeErrorCode.LEADING_ZEROS, 'Invalid bencode: leading zeros are not allowed');
 		}
 
+		const digitsStart = this._index;
+
 		while (BencodeDecoder._isInteger(this._currentChar()) || this._currentChar() === FLAG.DOT) {
 			if (this._currentChar() === FLAG.DOT) {
 				isFloat = true;
+			}
+			else {
+				hasDigits = true;
 			}
 
 			isFloat === false
@@ -366,6 +376,16 @@ export class BencodeDecoder {
 
 		if (sign === -1 && integer === 0) {
 			throw this._decodeError(BencodeErrorCode.NEGATIVE_ZERO, 'Invalid bencode: negative zero is not allowed');
+		}
+
+		if (this._options.strict && digitsStart - signStart > 1) {
+			this._index = signStart + 1;
+			throw this._decodeError(BencodeErrorCode.INVALID_FORMAT, 'Invalid bencode: multiple signs are not allowed');
+		}
+
+		if (this._options.strict && !hasDigits) {
+			this._index = digitsStart;
+			throw this._decodeError(BencodeErrorCode.INVALID_FORMAT, 'Invalid bencode: expected a digit');
 		}
 
 		return integer * sign;

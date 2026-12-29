@@ -76,6 +76,7 @@ export * from './errors';
  * When `options.strict` is `true`, additional validations are performed:
  * - Dictionary keys must be in sorted lexicographic order
  * - No trailing data is allowed after the decoded value
+ * - Integers and string lengths must contain at least one digit and at most one sign
  *
  * These checks are disabled by default for performance and to handle
  * non-compliant data from some BitTorrent clients.
@@ -106,7 +107,7 @@ export function decode<Type = unknown>(data: Uint8Array | string, options?: IBen
  * @returns The bencode-encoded data as a Uint8Array (default) or string (if `stringify: true`).
  *
  * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
- *   unsupported type (e.g., functions, symbols, BigInt).
+ *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
  * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
  *   circular references.
  *
@@ -166,7 +167,7 @@ export function encode(data: BencodeEncodableValue, options?: IBencodecOptions):
  * @returns The bencode-encoded data as a Uint8Array.
  *
  * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
- *   unsupported type (e.g., functions, symbols, BigInt).
+ *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
  * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
  *   circular references.
  *
@@ -220,7 +221,7 @@ export function encodeToBytes(data: BencodeEncodableValue): Uint8Array {
  * @returns The bencode-encoded data as a string.
  *
  * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
- *   unsupported type (e.g., functions, symbols, BigInt).
+ *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
  * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
  *   circular references.
  *

@@ -136,6 +136,36 @@ describe('Bencode encoder test', () => {
 			// -42.9 truncates to -42 (not -43)
 			assert.deepStrictEqual(encode(-42.9), Bytes.fromString('i-42e'));
 		});
+
+		test('should encode numbers from 1e21 as plain digits', () => {
+			assert.strictEqual(encodeToString(1e21), 'i1000000000000000000000e');
+			assert.strictEqual(encodeToString(-1e21), 'i-1000000000000000000000e');
+			assert.strictEqual(encodeToString(2 ** 80), 'i1208925819614629174706176e');
+			assert.strictEqual(encodeToString({ a: 1e21, b: 'x' }), 'd1:ai1000000000000000000000e1:b1:xe');
+			expect(encodeToString(Number.MAX_VALUE)).toMatch(/^i17976931348623157\d{292}e$/);
+		});
+
+		test('should encode numbers below 1e21 with the shortest digits', () => {
+			assert.strictEqual(encodeToString(2 ** 63), 'i9223372036854776000e');
+			assert.strictEqual(encodeToString(999999999999999900000), 'i999999999999999900000e');
+		});
+
+		test('should encode floats close to zero as zero', () => {
+			assert.strictEqual(encodeToString(1e-7), 'i0e');
+			assert.strictEqual(encodeToString(-0.5), 'i0e');
+		});
+
+		describe.each([
+			[ 'encode', encode ],
+			[ 'encodeToBytes', encodeToBytes ],
+			[ 'encodeToString', encodeToString ],
+		])('%s with non-finite number', (_name, encodeFn) => {
+			test.each([ NaN, Infinity, -Infinity ])('should throw BencodeEncodeError with UNSUPPORTED_TYPE code for %s', value => {
+				const expected = { name: 'BencodeEncodeError', code: BencodeErrorCode.UNSUPPORTED_TYPE };
+				expect(() => encodeFn(value)).toThrow(expect.objectContaining({ ...expected, path: [] }));
+				expect(() => encodeFn({ info: [ 1, value ] })).toThrow(expect.objectContaining({ ...expected, path: [ 'info', 1 ] }));
+			});
+		});
 	});
 
 	describe('List tests', () => {

@@ -56,7 +56,7 @@ export enum BencodeErrorCode {
 
 	// Encoder errors
 
-	/** Attempted to encode an unsupported JavaScript type */
+	/** Attempted to encode an unsupported JavaScript type or a non-finite number */
 	UNSUPPORTED_TYPE = 'UNSUPPORTED_TYPE',
 
 	/** Circular reference detected in data structure */
