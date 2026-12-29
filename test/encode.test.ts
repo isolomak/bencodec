@@ -1,5 +1,6 @@
 import * as assert from 'assert';
-import { decode, encode, encodeToBytes, encodeToString, BencodeDecodedValue, BencodeEncodeError, BencodeErrorCode } from '../src/index';
+import bencodec, { decode, encode, encodeToBytes, encodeToString, BencodeEncodeError, BencodeErrorCode } from '../src/index';
+import type { BencodeDecodedValue, BencodeEncodableValue, IBencodecOptions, IBencodeEncodeOptions } from '../src/index';
 import { Bytes, ByteEncoding } from '../src/bytes';
 
 describe('Bencode encoder test', () => {
@@ -467,6 +468,49 @@ describe('Bencode encoder test', () => {
 			const config: Config = { required: 'value' };
 			const result = encode(config, { stringify: true });
 			expect(result).toBe('d8:required5:valuee');
+		});
+
+		// The assignments in these tests are checked by the compiler.
+		test('should accept wrappers without bigint as implementations of the exported functions', () => {
+			const wrappedDecode: typeof decode = <Type>(data: Uint8Array | string, options?: IBencodecOptions) => decode<Type>(data, options);
+			const wrappedEncode: typeof encode = (data: BencodeEncodableValue, options?: IBencodecOptions) => encode(data, options);
+			const wrappedToBytes: typeof encodeToBytes = (data: BencodeEncodableValue) => encodeToBytes(data);
+			const wrappedToString: typeof encodeToString = (data: BencodeEncodableValue, options?: IBencodeEncodeOptions) => encodeToString(data, options);
+			const wrapped: typeof bencodec = {
+				...bencodec,
+				encode: (data: BencodeEncodableValue) => encode(data),
+				encodeToBytes: (data: BencodeEncodableValue) => encodeToBytes(data),
+				encodeToString: (data: BencodeEncodableValue) => encodeToString(data),
+			};
+
+			expect(wrappedDecode<number>('i42e')).toBe(42);
+			expect(wrappedEncode([ 42 ], { stringify: true })).toBe('li42ee');
+			expect(wrappedToBytes(42)).toEqual(Bytes.fromString('i42e'));
+			expect(wrappedToString(42)).toBe('i42e');
+			expect(wrapped.encodeToString({ a: 42 })).toBe('d1:ai42ee');
+		});
+
+		test('should keep the parameter and return types of the exported functions', () => {
+			type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+
+			const encodeParameters: Equal<Parameters<typeof encode>, [data: BencodeEncodableValue, options?: IBencodecOptions]> = true;
+			const toBytesParameters: Equal<Parameters<typeof encodeToBytes>, [data: BencodeEncodableValue]> = true;
+			const toStringParameters: Equal<Parameters<typeof encodeToString>, [data: BencodeEncodableValue, options?: IBencodeEncodeOptions]> = true;
+			const encodeResult: Equal<ReturnType<typeof encode>, Uint8Array | string> = true;
+			const toBytesResult: Equal<ReturnType<typeof encodeToBytes>, Uint8Array> = true;
+			const toStringResult: Equal<ReturnType<typeof encodeToString>, string> = true;
+
+			expect([
+				encodeParameters, toBytesParameters, toStringParameters, encodeResult, toBytesResult, toStringResult,
+			]).not.toContain(false);
+		});
+
+		test('should accept bigint values', () => {
+			const value: BencodeEncodableValue<number | bigint> = [ 1, 9007199254740993n ];
+
+			expect(encode(9007199254740993n, { stringify: true })).toBe('i9007199254740993e');
+			expect(encodeToBytes(9007199254740993n)).toEqual(Bytes.fromString('i9007199254740993e'));
+			expect(encodeToString(value)).toBe('li1ei9007199254740993ee');
 		});
 	});
 });
