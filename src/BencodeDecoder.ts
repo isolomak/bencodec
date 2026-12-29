@@ -281,8 +281,10 @@ export class BencodeDecoder {
 	 * @returns The decoded string as a Uint8Array or string.
 	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if length exceeds `maxStringLength`.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if buffer doesn't contain enough bytes.
+	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if length is negative.
 	 */
 	private _decodeString(): Uint8Array | string {
+		const lengthStart = this._index;
 		const length = this._decodeInteger();
 
 		if (this._options.maxStringLength && length > this._options.maxStringLength) {
@@ -291,6 +293,11 @@ export class BencodeDecoder {
 
 		if (this._index + length > this._buffer.length) {
 			throw this._decodeError(BencodeErrorCode.UNEXPECTED_END, `Unexpected end of data: expected ${length} bytes for string`);
+		}
+
+		if (length < 0) {
+			this._index = this._buffer.indexOf(FLAG.MINUS, lengthStart);
+			throw this._decodeError(BencodeErrorCode.INVALID_FORMAT, 'Invalid bencode: string length cannot be negative');
 		}
 
 		const bytes = new Uint8Array(length);

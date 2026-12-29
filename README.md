@@ -257,7 +257,7 @@ import {
 |------|-------------|
 | `EMPTY_INPUT` | Input data is empty or falsy |
 | `UNEXPECTED_END` | Data ends unexpectedly |
-| `INVALID_FORMAT` | Invalid bencode format |
+| `INVALID_FORMAT` | Invalid bencode format or negative string length |
 | `LEADING_ZEROS` | Integer has leading zeros (e.g., `i03e`) |
 | `NEGATIVE_ZERO` | Negative zero (`i-0e`) is not allowed |
 | `UNSORTED_KEYS` | Dictionary keys not sorted (strict mode) |

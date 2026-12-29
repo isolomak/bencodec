@@ -128,6 +128,43 @@ describe('Bencode decoder tests', () => {
 		});
 	});
 
+	describe('String length tests', () => {
+		test.each([
+			[ 'd-1:ai1ee', 1 ],
+			[ 'd-1ai1ee', 1 ],
+			[ 'd-1.5:ai1ee', 1 ],
+			[ 'd1:ai1e-1:bi2ee', 7 ],
+			[ 'ld-1:ai1eee', 2 ],
+		])('should throw BencodeDecodeError with INVALID_FORMAT code for negative string length: %s', (data, position) => {
+			const expected = expect.objectContaining({
+				name: 'BencodeDecodeError',
+				code: BencodeErrorCode.INVALID_FORMAT,
+				message: expect.stringContaining('Invalid bencode: string length cannot be negative'),
+				position,
+			});
+			expect(() => decode(data)).toThrow(expected);
+			expect(() => decode(data, { strict: true })).toThrow(expected);
+		});
+
+		test('should report the position of the minus sign when a plus sign precedes it', () => {
+			expect(() => decode('d+-1:ai1ee'))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.INVALID_FORMAT, position: 2 }));
+		});
+
+		test('should throw BencodeDecodeError for string length that overflows to infinity', () => {
+			const digits = '9'.repeat(400);
+			expect(() => decode(`d-${digits}:ai1ee`))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.INVALID_FORMAT, position: 1 }));
+			expect(() => decode(`${digits}:a`))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNEXPECTED_END, position: 401 }));
+		});
+
+		test('should keep reporting NEGATIVE_ZERO for negative zero string length', () => {
+			expect(() => decode('d-0:i1ee'))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO, position: 4 }));
+		});
+	});
+
 	describe('Integer tests', () => {
 		test('should decode integer', () => {
 			const result = decode('i42e');
