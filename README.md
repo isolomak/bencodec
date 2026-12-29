@@ -377,7 +377,7 @@ For maximum compatibility, bencodec handles some edge cases beyond the strict sp
 | Behavior | Description |
 |----------|-------------|
 | Plus sign in integers | Leading `+` is silently ignored (`i+42e` -> `42`) |
-| Float truncation | Decimal numbers truncated toward zero |
+| Float truncation | Decimal numbers truncated toward zero (`i-0.5e` -> `0`) |
 | Boolean encoding | Booleans encoded as integers (`true` -> `i1e`) |
 | Null/undefined | Silently skipped in lists and dictionaries |
 
