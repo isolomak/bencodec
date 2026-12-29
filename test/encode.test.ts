@@ -250,6 +250,26 @@ describe('Bencode encoder test', () => {
 		});
 	});
 
+	describe('Dictionary key order tests', () => {
+		// UTF-8 bytes of the keys: EE 80 80, EF BB BF, EF BF BF, F0 9F 98 80
+		test('should sort keys by their UTF-8 bytes', () => {
+			const data = { '\u{1F600}': 4, '\uFFFF': 3, '\uFEFF': 2, '\uE000': 1, z: 0 };
+			const expected = 'd1:zi0e3:\uE000i1e3:\uFEFFi2e3:\uFFFFi3e4:\u{1F600}i4ee';
+
+			assert.deepStrictEqual(encode(data), Bytes.fromString(expected));
+			assert.deepStrictEqual(encodeToBytes(data), Bytes.fromString(expected));
+			assert.strictEqual(encode(data, { stringify: true }), expected);
+			assert.strictEqual(encodeToString(data), expected);
+			assert.strictEqual(encodeToString(data, { encoding: 'latin1' }), Bytes.toString(Bytes.fromString(expected), 'latin1'));
+		});
+
+		test('should sort lone surrogates as the replacement character they are written as', () => {
+			// U+FFFD is written as EF BF BD, which sorts between U+E000 and U+FFFF
+			const data = { '\uFFFF': 3, '\uD800': 2, '\uE000': 1 };
+			assert.strictEqual(encodeToString(data), 'd3:\uE000i1e3:\uFFFDi2e3:\uFFFFi3ee');
+		});
+	});
+
 	test('should stringify encoded data', () => {
 		const result = encode({ bar: [ 'cow', 42 ] }, { stringify: true });
 		assert.deepStrictEqual(result, 'd3:barl3:cowi42eee');

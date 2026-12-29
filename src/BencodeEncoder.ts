@@ -267,6 +267,28 @@ export class BencodeEncoder {
 	}
 
 	/**
+	 * Sorts dictionary keys by the UTF-8 bytes they are written as.
+	 *
+	 * The default sort compares UTF-16 code units. This gives the same order as UTF-8
+	 * bytes unless a key contains a surrogate (U+D800 to U+DFFF).
+	 *
+	 * @param keys - The keys to sort.
+	 * @returns The sorted keys.
+	 */
+	private static _sortKeys(keys: string[]): string[] {
+		keys.sort();
+
+		if (!keys.some(key => (/[\uD800-\uDFFF]/).test(key))) {
+			return keys;
+		}
+
+		return keys
+			.map(key => ({ key, bytes: Bytes.fromString(key) }))
+			.sort((a, b) => Bytes.compare(a.bytes, b.bytes))
+			.map(({ key }) => key);
+	}
+
+	/**
 	 * Encodes a JavaScript object as a bencode dictionary.
 	 *
 	 * Bencode dictionaries are formatted as `d<key><value>...e`. Keys are automatically
@@ -290,7 +312,7 @@ export class BencodeEncoder {
 
 		this._buffer.push(this._dictionaryIdentifier);
 
-		const keys = Object.keys(data).sort();
+		const keys = BencodeEncoder._sortKeys(Object.keys(data));
 
 		for (const key of keys) {
 			if (data[key] === null || data[key] === undefined) {

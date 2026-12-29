@@ -443,6 +443,29 @@ describe('Bencode decoder tests', () => {
 				.toThrow('Invalid bencode: dictionary keys must be in sorted order');
 		});
 
+		test('should re-encode keys sorted by their bytes to the same bytes', () => {
+			const data = Bytes.fromString('d4:\uFEFFai1e4:\u{1F600}i2ee');
+
+			for (const options of [{ strict: true }, { strict: true, stringify: true }]) {
+				assert.deepStrictEqual(encodeToBytes(decode<object>(data, options)), data);
+			}
+		});
+
+		test.each([
+			[ 'strict', { strict: true }],
+			[ 'strict and stringify', { strict: true, stringify: true }],
+			[ 'strict and stringify as latin1', { strict: true, stringify: true, encoding: 'latin1' }],
+		] as const)('should compare the raw bytes of keys that are not valid UTF-8 with options: %s', (_, options) => {
+			// d1:<FE>i1e1:<FF>i2ee
+			const sorted = Bytes.fromString('d1:\xFEi1e1:\xFFi2ee', 'latin1');
+			expect(() => decode(sorted, options)).not.toThrow();
+
+			// d1:<FF>i1e3:<EF BF BE>i2ee
+			const unsorted = Bytes.fromString('d1:\xFFi1e3:\xEF\xBF\xBEi2ee', 'latin1');
+			expect(() => decode(unsorted, options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 12 }));
+		});
+
 		test('should throw BencodeDecodeError with TRAILING_DATA code for trailing data after integer in strict mode', () => {
 			expect(() => decode('i42ei99e', { strict: true }))
 				.toThrow('Invalid bencode: unexpected data after valid bencode');

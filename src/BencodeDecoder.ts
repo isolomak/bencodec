@@ -290,18 +290,17 @@ export class BencodeDecoder {
 	}
 
 	/**
-	 * Decodes a bencode string value.
+	 * Decodes the raw bytes of a bencode string.
 	 *
 	 * Bencode strings are formatted as `<length>:<content>` where length is a
-	 * non-negative integer. The content is returned as a Uint8Array by default,
-	 * or as a string if the `stringify` option is enabled.
+	 * non-negative integer.
 	 *
-	 * @returns The decoded string as a Uint8Array or string.
+	 * @returns The content of the string.
 	 * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if length exceeds `maxStringLength`.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if buffer doesn't contain enough bytes.
 	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if length is negative.
 	 */
-	private _decodeString(): Uint8Array | string {
+	private _decodeBytes(): Uint8Array {
 		const lengthStart = this._index;
 		const length = this._decodeInteger();
 
@@ -323,6 +322,20 @@ export class BencodeDecoder {
 		for (let i = 0; i < length; i++) {
 			bytes[i] = this._next();
 		}
+
+		return bytes;
+	}
+
+	/**
+	 * Decodes a bencode string value.
+	 *
+	 * The content is returned as a Uint8Array by default, or as a string if the
+	 * `stringify` option is enabled.
+	 *
+	 * @returns The decoded string as a Uint8Array or string.
+	 */
+	private _decodeString(): Uint8Array | string {
+		const bytes = this._decodeBytes();
 
 		return this._options.stringify
 			? Bytes.toString(bytes, this._options.encoding || 'utf8')
@@ -471,22 +484,22 @@ export class BencodeDecoder {
 		}
 
 		const acc: BencodeDecodedDictionary = { };
-		let prevKey: Uint8Array | null = null;
+		let prevBytes: Uint8Array | null = null;
+		let prevKey = '';
 		// skip DICTIONARY flag
 		this._next();
 
 		while (!this._isEOF() && this._currentChar() !== FLAG.END) {
-			const key = this._decodeString();
-			const keyBytes = Bytes.isBytes(key) ? key : Bytes.fromString(key);
+			const bytes = this._decodeBytes();
+			const key = Bytes.toString(bytes, (this._options.stringify && this._options.encoding) || 'utf8');
 
-			if (this._options.strict && prevKey !== null && Bytes.compare(prevKey, keyBytes) >= 0) {
-				const keyStr = typeof key === 'string' ? key : Bytes.toString(key);
-				const prevKeyStr = Bytes.toString(prevKey);
-				throw this._decodeError(BencodeErrorCode.UNSORTED_KEYS, `Invalid bencode: dictionary keys must be in sorted order (key '${keyStr}' after '${prevKeyStr}')`);
+			if (this._options.strict && prevBytes !== null && Bytes.compare(prevBytes, bytes) >= 0) {
+				throw this._decodeError(BencodeErrorCode.UNSORTED_KEYS, `Invalid bencode: dictionary keys must be in sorted order (key '${key}' after '${prevKey}')`);
 			}
 
-			prevKey = keyBytes;
-			BencodeDecoder._setEntry(acc, typeof key === 'string' ? key : Bytes.toString(key), this.decode());
+			prevBytes = bytes;
+			prevKey = key;
+			BencodeDecoder._setEntry(acc, key, this.decode());
 		}
 
 		if (this._isEOF()) {
