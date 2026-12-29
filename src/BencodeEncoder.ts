@@ -40,7 +40,7 @@ import { Bytes } from './bytes';
  *
  * **Error handling:**
  * - Circular references are detected and throw `CIRCULAR_REFERENCE` errors
- * - Unsupported types (functions, symbols, BigInt) throw `UNSUPPORTED_TYPE` errors
+ * - Unsupported values (functions, symbols, BigInt, `NaN`, `Infinity`) throw `UNSUPPORTED_TYPE` errors
  */
 export class BencodeEncoder {
 
@@ -100,7 +100,7 @@ export class BencodeEncoder {
 	 * @returns The bencode-encoded data as a Uint8Array (default) or string (if `stringify: true`).
 	 *
 	 * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` if the value contains an
-	 *   unsupported type (e.g., functions, symbols, BigInt).
+	 *   unsupported type (e.g., functions, symbols, BigInt) or a non-finite number.
 	 * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the data contains
 	 *   circular references.
 	 *
@@ -205,11 +205,26 @@ export class BencodeEncoder {
 	 * truncated toward zero (not rounded) before encoding.
 	 *
 	 * @param data - The number to encode.
+	 * @throws {BencodeEncodeError} With code `UNSUPPORTED_TYPE` for `NaN` and infinite numbers.
 	 */
 	private _encodeInteger(data: number): void {
+		if (!Number.isFinite(data)) {
+			throw new BencodeEncodeError(
+				BencodeErrorCode.UNSUPPORTED_TYPE,
+				`${data} is not a finite number.`,
+				[ ...this._path ],
+			);
+		}
+
+		const integer = Math.trunc(data);
+		// String() switches to exponent notation at 1e21, BigInt always prints plain digits.
+		const digits = Math.abs(integer) < 1e21
+			? String(integer)
+			: String(BigInt(integer));
+
 		this._buffer.push(
 			this._integerIdentifier,
-			Bytes.fromString(String(Math.trunc(data))),
+			Bytes.fromString(digits),
 			this._endIdentifier,
 		);
 	}

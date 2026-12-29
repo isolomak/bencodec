@@ -262,7 +262,7 @@ import {
 | `TRAILING_DATA` | Extra data after valid bencode (strict mode) |
 | `MAX_DEPTH_EXCEEDED` | Nesting depth exceeds limit |
 | `MAX_SIZE_EXCEEDED` | String length exceeds limit |
-| `UNSUPPORTED_TYPE` | Attempted to encode unsupported type |
+| `UNSUPPORTED_TYPE` | Attempted to encode unsupported type, `NaN` or `Infinity` |
 | `CIRCULAR_REFERENCE` | Circular reference detected |
 
 ### Decode Error Example
