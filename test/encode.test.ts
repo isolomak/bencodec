@@ -346,6 +346,42 @@ describe('Bencode encoder test', () => {
 		});
 	});
 
+	describe('Deep nesting tests', () => {
+		const depth = 200_000;
+
+		const nest = (innermost: unknown): unknown[] => {
+			let value = innermost;
+
+			for (let i = 1; i < depth; i++) {
+				value = [ value ];
+			}
+
+			return [ value ];
+		};
+
+		test('should encode deeply nested lists', () => {
+			assert.strictEqual(encodeToString(nest(42)), 'l'.repeat(depth) + 'i42e' + 'e'.repeat(depth));
+		});
+
+		test('should report the path of an unsupported value in deeply nested lists', () => {
+			expect(() => encode(nest(Symbol('test')))).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.UNSUPPORTED_TYPE,
+				path: new Array(depth).fill(0),
+			}));
+		});
+
+		test('should detect a circular reference through deeply nested lists', () => {
+			const inner: unknown[] = [];
+			const outer = nest(inner);
+			inner.push(outer);
+
+			expect(() => encode(outer)).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.CIRCULAR_REFERENCE,
+				path: new Array(depth + 1).fill(0),
+			}));
+		});
+	});
+
 	describe('Type compatibility', () => {
 		test('should accept interfaces without index signatures', () => {
 			// This tests the generic overload that allows typed interfaces

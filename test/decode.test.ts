@@ -656,6 +656,44 @@ describe('Bencode decoder tests', () => {
 		});
 	});
 
+	describe('Deep nesting tests', () => {
+		const depth = 200_000;
+
+		test('should decode deeply nested lists without maxDepth', () => {
+			let value = decode<unknown>('l'.repeat(depth) + 'i42e' + 'e'.repeat(depth));
+			let levels = 0;
+
+			while (Array.isArray(value) && value.length === 1) {
+				value = value[0];
+				levels++;
+			}
+
+			assert.strictEqual(levels, depth);
+			assert.strictEqual(value, 42);
+		});
+
+		test.each([
+			[ 'lists', 'l', 'e' ],
+			[ 'dictionaries', 'd1:a', 'e' ],
+			[ 'lists and dictionaries', 'd1:al', 'ee' ],
+		])('should re-encode deeply nested %s to the same bytes', (_, start, end) => {
+			const data = Bytes.fromString(start.repeat(depth) + 'i42e' + end.repeat(depth));
+
+			for (const options of [{ }, { strict: true, stringify: true }]) {
+				// Buffer.compare avoids a slow element by element comparison of large arrays.
+				assert.strictEqual(Buffer.compare(encodeToBytes(decode<object>(data, options)), data), 0);
+			}
+		});
+
+		test.each([
+			[ 'unterminated lists', 'l'.repeat(depth), BencodeErrorCode.UNEXPECTED_END, depth ],
+			[ 'unterminated dictionaries', 'd1:a'.repeat(depth), BencodeErrorCode.UNEXPECTED_END, depth * 4 ],
+			[ 'an invalid type marker', `${'l'.repeat(depth)}x`, BencodeErrorCode.INVALID_FORMAT, depth ],
+		])('should report the position of an error in deeply nested data: %s', (_, data, code, position) => {
+			expect(() => decode(data)).toThrow(expect.objectContaining({ code, position }));
+		});
+	});
+
 	describe('BencodeDecoder.getCurrentPosition() tests', () => {
 		test('should expose getCurrentPosition method through decoder', async () => {
 			// Import BencodeDecoder directly to test getCurrentPosition

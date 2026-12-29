@@ -2,6 +2,16 @@ import { BencodeEncodableDictionary, BencodeEncodableList, BencodeEncodableValue
 import { BencodeEncodeError, BencodeErrorCode } from './errors';
 import { Bytes } from './bytes';
 
+/** A list or dictionary whose terminating `e` has not been written yet. */
+interface IOpenContainer {
+	/** The list or dictionary being encoded */
+	data: BencodeEncodableList | BencodeEncodableDictionary;
+	/** Sorted dictionary keys, or `null` for a list */
+	keys: string[] | null;
+	/** Index of the next entry in the list or in `keys` */
+	index: number;
+}
+
 /**
  * Encoder for converting JavaScript values to bencode format.
  *
@@ -68,6 +78,12 @@ export class BencodeEncoder {
 	/** Tracks visited objects for circular reference detection */
 	private readonly _visited: WeakSet<object>;
 
+	/**
+	 * Lists and dictionaries being encoded, from the outermost to the innermost.
+	 * They are kept here and not on the call stack, whose size depends on the runtime.
+	 */
+	private readonly _open: IOpenContainer[];
+
 	/** Current path in the data structure for error reporting */
 	private readonly _path: (string | number)[];
 
@@ -89,6 +105,7 @@ export class BencodeEncoder {
 		this._buffer = [];
 		this._options = options || { };
 		this._visited = new WeakSet();
+		this._open = [];
 		this._path = [];
 	}
 
@@ -117,6 +134,10 @@ export class BencodeEncoder {
 	public encode(data: BencodeEncodableValue): Uint8Array | string {
 		this._encodeType(data);
 
+		while (this._open.length > 0) {
+			this._encodeNext(this._open[this._open.length - 1]);
+		}
+
 		return this._options.stringify
 			? Bytes.toString(Bytes.concat(this._buffer))
 			: Bytes.concat(this._buffer);
@@ -137,7 +158,7 @@ export class BencodeEncoder {
 			return this._encodeBytes(data);
 		}
 		if (Array.isArray(data)) {
-			return this._encodeList(data);
+			return this._openContainer(data, null);
 		}
 		if (ArrayBuffer.isView(data)) {
 			return this._encodeBytes(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
@@ -155,7 +176,9 @@ export class BencodeEncoder {
 			return this._encodeString(data);
 		}
 		if (typeof data === 'object') {
-			return this._encodeDictionary(data as BencodeEncodableDictionary);
+			const dictionary = data as BencodeEncodableDictionary;
+
+			return this._openContainer(dictionary, BencodeEncoder._sortKeys(Object.keys(dictionary)));
 		}
 
 		throw new BencodeEncodeError(
@@ -230,17 +253,15 @@ export class BencodeEncoder {
 	}
 
 	/**
-	 * Encodes a JavaScript array as a bencode list.
-	 *
-	 * Bencode lists are formatted as `l<items>e`. Elements are encoded in order.
-	 * `null` and `undefined` values are silently skipped.
+	 * Starts encoding a list or dictionary.
 	 *
 	 * Tracks visited objects to detect circular references.
 	 *
-	 * @param data - The array to encode.
-	 * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the array was already visited.
+	 * @param data - The array or object to encode.
+	 * @param keys - Sorted dictionary keys, or `null` for a list.
+	 * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if `data` is already open.
 	 */
-	private _encodeList(data: BencodeEncodableList): void {
+	private _openContainer(data: BencodeEncodableList | BencodeEncodableDictionary, keys: string[] | null): void {
 		if (this._visited.has(data)) {
 			throw new BencodeEncodeError(
 				BencodeErrorCode.CIRCULAR_REFERENCE,
@@ -250,20 +271,8 @@ export class BencodeEncoder {
 		}
 		this._visited.add(data);
 
-		this._buffer.push(this._listIdentifier);
-
-		for (let i = 0; i < data.length; i++) {
-			const item = data[i];
-			if (item === null || item === undefined) {
-				continue;
-			}
-			this._path.push(i);
-			this._encodeType(item);
-			this._path.pop();
-		}
-
-		this._buffer.push(this._endIdentifier);
-		this._visited.delete(data);
+		this._buffer.push(keys ? this._dictionaryIdentifier : this._listIdentifier);
+		this._open.push({ data, keys, index: 0 });
 	}
 
 	/**
@@ -289,44 +298,45 @@ export class BencodeEncoder {
 	}
 
 	/**
-	 * Encodes a JavaScript object as a bencode dictionary.
+	 * Encodes the next entry of the innermost open list or dictionary, or closes it.
 	 *
-	 * Bencode dictionaries are formatted as `d<key><value>...e`. Keys are automatically
-	 * sorted lexicographically (by raw byte value) to comply with the bencode specification.
-	 * Properties with `null` or `undefined` values are silently skipped.
+	 * Lists are formatted as `l<items>e` and dictionaries as `d<key><value>...e`.
+	 * `null` and `undefined` values are silently skipped.
 	 *
-	 * Tracks visited objects to detect circular references.
-	 *
-	 * @param data - The object to encode.
-	 * @throws {BencodeEncodeError} With code `CIRCULAR_REFERENCE` if the object was already visited.
+	 * @param container - The innermost open container.
 	 */
-	private _encodeDictionary(data: BencodeEncodableDictionary): void {
-		if (this._visited.has(data)) {
-			throw new BencodeEncodeError(
-				BencodeErrorCode.CIRCULAR_REFERENCE,
-				'Circular reference detected',
-				[ ...this._path ],
-			);
+	private _encodeNext(container: IOpenContainer): void {
+		const { data, keys } = container;
+		const entries = keys ?? data as BencodeEncodableList;
+
+		if (container.index >= entries.length) {
+			this._buffer.push(this._endIdentifier);
+			this._visited.delete(data);
+			this._open.pop();
+			this._path.pop();
+
+			return;
 		}
-		this._visited.add(data);
 
-		this._buffer.push(this._dictionaryIdentifier);
+		const key = keys ? keys[container.index] : container.index;
+		const value = (data as BencodeEncodableDictionary)[key];
+		container.index++;
 
-		const keys = BencodeEncoder._sortKeys(Object.keys(data));
-
-		for (const key of keys) {
-			if (data[key] === null || data[key] === undefined) {
-				continue;
-			}
-
+		if (value === null || value === undefined) {
+			return;
+		}
+		if (typeof key === 'string') {
 			this._encodeString(key);
-			this._path.push(key);
-			this._encodeType(data[key]);
+		}
+
+		const depth = this._open.length;
+		this._path.push(key);
+		this._encodeType(value);
+
+		// The path entry of a list or dictionary is removed when it is closed.
+		if (this._open.length === depth) {
 			this._path.pop();
 		}
-
-		this._buffer.push(this._endIdentifier);
-		this._visited.delete(data);
 	}
 
 }

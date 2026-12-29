@@ -216,7 +216,7 @@ decode(untrustedData, {
 
 ### Stack Overflow Protection
 
-Prevent stack overflow from deeply nested structures:
+`decode` and the encode functions do not use recursion, so deeply nested data cannot overflow the call stack in them. Set `maxDepth` for untrusted data anyway: each nesting level takes memory, and code that walks the result recursively (including `JSON.stringify`) can still overflow the stack.
 
 ```typescript
 decode(untrustedData, {
