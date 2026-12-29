@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { decode, encodeToBytes, BencodeDecodeError, BencodeErrorCode } from '../src/index';
+import { decode, encodeToBytes, encodeToString, BencodeDecodeError, BencodeErrorCode } from '../src/index';
 import { Bytes } from '../src/bytes';
 
 describe('Bencode decoder tests', () => {
@@ -311,6 +311,49 @@ describe('Bencode decoder tests', () => {
 		});
 	});
 
+	describe('Special dictionary key tests', () => {
+		test('should decode a __proto__ key as an ordinary own property', () => {
+			const result = decode<Record<string, unknown>>('d9:__proto__d8:pollutedi1eee');
+
+			expect(Object.keys(result)).toEqual([ '__proto__' ]);
+			expect(Object.getOwnPropertyDescriptor(result, '__proto__')).toEqual({
+				value: { polluted: 1 },
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
+			expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+			expect(result.polluted).toBeUndefined();
+		});
+
+		test.each([
+			[ '__proto__', 'd9:__proto__0:1:a9:__proto__e' ],
+			[ '__proto__ inside __proto__', 'd9:__proto__d9:__proto__li1eeee' ],
+			[ 'constructor', 'd11:constructor3:fooe' ],
+			[ 'hasOwnProperty', 'd14:hasOwnPropertyi1ee' ],
+			[ 'toString', 'd8:toStringi1ee' ],
+			[ 'several names', 'd16:__defineGetter__i1e9:__proto__i2e11:constructori3e14:hasOwnPropertyi4e8:toStringi5e7:valueOfi6ee' ],
+		])('should re-encode a dictionary to the same bytes with key: %s', (_, text) => {
+			const sorted = Bytes.fromString(text);
+
+			for (const options of [{ }, { stringify: true }, { stringify: true, encoding: 'latin1' as const }]) {
+				assert.deepStrictEqual(encodeToBytes(decode<object>(sorted, options)), sorted);
+			}
+		});
+
+		test('should decode keys that follow a __proto__ key', () => {
+			const result = decode<object>('d9:__proto__0:1:0d9:__proto__0:ee', { stringify: true });
+			assert.deepStrictEqual(Object.keys(result), [ '0', '__proto__' ]);
+			assert.deepStrictEqual(encodeToBytes(result), Bytes.fromString('d1:0d9:__proto__0:e9:__proto__0:e'));
+			assert.deepStrictEqual(encodeToBytes(decode<object>('d9:__proto__0:1:0d9:__proto__0:ee')), encodeToBytes(result));
+		});
+
+		test('should keep the last value of a repeated special key', () => {
+			const result = decode<object>('d9:__proto__i1e9:__proto__i2e8:toStringi3e8:toStringi4ee');
+			assert.deepStrictEqual(Object.entries(result), [[ '__proto__', 2 ], [ 'toString', 4 ]]);
+		});
+	});
+
 	describe('Byte order mark tests', () => {
 		test('should keep a leading byte order mark in a dictionary key', () => {
 			assert.deepStrictEqual(decode('d6:\uFEFFfooi1ee'), { '\uFEFFfoo': 1 });
@@ -398,6 +441,29 @@ describe('Bencode decoder tests', () => {
 			// Keys 'b', 'a' are not in sorted order, with stringify enabled
 			expect(() => decode('d1:bi1e1:ai2ee', { strict: true, stringify: true }))
 				.toThrow('Invalid bencode: dictionary keys must be in sorted order');
+		});
+
+		test('should re-encode keys sorted by their bytes to the same bytes', () => {
+			const data = Bytes.fromString('d4:\uFEFFai1e4:\u{1F600}i2ee');
+
+			for (const options of [{ strict: true }, { strict: true, stringify: true }]) {
+				assert.deepStrictEqual(encodeToBytes(decode<object>(data, options)), data);
+			}
+		});
+
+		test.each([
+			[ 'strict', { strict: true }],
+			[ 'strict and stringify', { strict: true, stringify: true }],
+			[ 'strict and stringify as latin1', { strict: true, stringify: true, encoding: 'latin1' }],
+		] as const)('should compare the raw bytes of keys that are not valid UTF-8 with options: %s', (_, options) => {
+			// d1:<FE>i1e1:<FF>i2ee
+			const sorted = Bytes.fromString('d1:\xFEi1e1:\xFFi2ee', 'latin1');
+			expect(() => decode(sorted, options)).not.toThrow();
+
+			// d1:<FF>i1e3:<EF BF BE>i2ee
+			const unsorted = Bytes.fromString('d1:\xFFi1e3:\xEF\xBF\xBEi2ee', 'latin1');
+			expect(() => decode(unsorted, options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 12 }));
 		});
 
 		test('should throw BencodeDecodeError with TRAILING_DATA code for trailing data after integer in strict mode', () => {
@@ -587,6 +653,63 @@ describe('Bencode decoder tests', () => {
 			// d1:alli1eeee - dict containing list containing list (depth 3)
 			expect(() => decode('d1:alli1eeee', { maxDepth: 2 }))
 				.toThrow('Nesting depth 3 exceeds maximum 2');
+		});
+	});
+
+	describe('Deep nesting tests', () => {
+		const depth = 100_000;
+
+		test('should decode deeply nested lists without maxDepth', () => {
+			let value = decode<unknown>('l'.repeat(depth) + 'i42e' + 'e'.repeat(depth));
+			let levels = 0;
+
+			while (Array.isArray(value) && value.length === 1) {
+				value = value[0];
+				levels++;
+			}
+
+			assert.strictEqual(levels, depth);
+			assert.strictEqual(value, 42);
+		});
+
+		test.each([
+			[ 'lists', 'l', 'e' ],
+			[ 'dictionaries', 'd1:a', 'e' ],
+			[ 'lists and dictionaries', 'd1:al', 'ee' ],
+		])('should re-encode deeply nested %s to the same bytes', (_, start, end) => {
+			const repeats = depth / end.length;
+			const data = Bytes.fromString(start.repeat(repeats) + 'i42e' + end.repeat(repeats));
+
+			for (const options of [{ }, { strict: true, stringify: true }]) {
+				// Buffer.compare avoids a slow element by element comparison of large arrays.
+				assert.strictEqual(Buffer.compare(encodeToBytes(decode<object>(data, options)), data), 0);
+			}
+		});
+
+		test.each([
+			[ 'unterminated lists', 'l'.repeat(depth), BencodeErrorCode.UNEXPECTED_END, depth ],
+			[ 'unterminated dictionaries', 'd1:a'.repeat(depth), BencodeErrorCode.UNEXPECTED_END, depth * 4 ],
+			[ 'an invalid type marker', `${'l'.repeat(depth)}x`, BencodeErrorCode.INVALID_FORMAT, depth ],
+		])('should report the position of an error in deeply nested data: %s', (_, data, code, position) => {
+			expect(() => decode(data)).toThrow(expect.objectContaining({ code, position }));
+		});
+
+		test.each([
+			[ 'no options', undefined ],
+			[ 'maxDepth: undefined', { maxDepth: undefined }],
+		])('should stop at 100,000 levels with %s', (_, options) => {
+			for (const [ level, length ] of [[ 'l', 1 ], [ 'd1:a', 4 ]] as const) {
+				expect(() => decode(level.repeat(depth + 1), options)).toThrow(expect.objectContaining({
+					code: BencodeErrorCode.MAX_DEPTH_EXCEEDED,
+					position: depth * length,
+					message: 'Nesting depth 100001 exceeds maximum 100000',
+				}));
+			}
+		});
+
+		test.each([ depth + 1, Infinity, 0 ])('should decode more than 100,000 levels with maxDepth: %s', maxDepth => {
+			const data = 'l'.repeat(depth + 1) + 'e'.repeat(depth + 1);
+			assert.strictEqual(encodeToString(decode<object>(data, { maxDepth })), data);
 		});
 	});
 

@@ -19,6 +19,20 @@ describe('Bencode encoder test', () => {
 		}
 	});
 
+	test.each([
+		[ 'null', null ],
+		[ 'undefined', undefined ],
+	])('should throw BencodeEncodeError with UNSUPPORTED_TYPE code for top-level %s', (name, value) => {
+		for (const encodeValue of [ encode, encodeToBytes, encodeToString ]) {
+			expect(() => encodeValue(value)).toThrow(BencodeEncodeError);
+			expect(() => encodeValue(value)).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.UNSUPPORTED_TYPE,
+				message: `${name} is unsupported type.`,
+				path: [],
+			}));
+		}
+	});
+
 	test('should include path for unsupported type in nested structure', () => {
 		const obj = {
 			valid: 'data',
@@ -250,6 +264,26 @@ describe('Bencode encoder test', () => {
 		});
 	});
 
+	describe('Dictionary key order tests', () => {
+		// UTF-8 bytes of the keys: EE 80 80, EF BB BF, EF BF BF, F0 9F 98 80
+		test('should sort keys by their UTF-8 bytes', () => {
+			const data = { '\u{1F600}': 4, '\uFFFF': 3, '\uFEFF': 2, '\uE000': 1, z: 0 };
+			const expected = 'd1:zi0e3:\uE000i1e3:\uFEFFi2e3:\uFFFFi3e4:\u{1F600}i4ee';
+
+			assert.deepStrictEqual(encode(data), Bytes.fromString(expected));
+			assert.deepStrictEqual(encodeToBytes(data), Bytes.fromString(expected));
+			assert.strictEqual(encode(data, { stringify: true }), expected);
+			assert.strictEqual(encodeToString(data), expected);
+			assert.strictEqual(encodeToString(data, { encoding: 'latin1' }), Bytes.toString(Bytes.fromString(expected), 'latin1'));
+		});
+
+		test('should sort lone surrogates as the replacement character they are written as', () => {
+			// U+FFFD is written as EF BF BD, which sorts between U+E000 and U+FFFF
+			const data = { '\uFFFF': 3, '\uD800': 2, '\uE000': 1 };
+			assert.strictEqual(encodeToString(data), 'd3:\uE000i1e3:\uFFFDi2e3:\uFFFFi3ee');
+		});
+	});
+
 	test('should stringify encoded data', () => {
 		const result = encode({ bar: [ 'cow', 42 ] }, { stringify: true });
 		assert.deepStrictEqual(result, 'd3:barl3:cowi42eee');
@@ -323,6 +357,42 @@ describe('Bencode encoder test', () => {
 			const obj = { a: shared, b: shared };
 			const result = encode(obj);
 			assert.deepStrictEqual(result, Bytes.fromString('d1:ad5:valuei42ee1:bd5:valuei42eee'));
+		});
+	});
+
+	describe('Deep nesting tests', () => {
+		const depth = 200_000;
+
+		const nest = (innermost: unknown): unknown[] => {
+			let value = innermost;
+
+			for (let i = 1; i < depth; i++) {
+				value = [ value ];
+			}
+
+			return [ value ];
+		};
+
+		test('should encode deeply nested lists', () => {
+			assert.strictEqual(encodeToString(nest(42)), 'l'.repeat(depth) + 'i42e' + 'e'.repeat(depth));
+		});
+
+		test('should report the path of an unsupported value in deeply nested lists', () => {
+			expect(() => encode(nest(Symbol('test')))).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.UNSUPPORTED_TYPE,
+				path: new Array(depth).fill(0),
+			}));
+		});
+
+		test('should detect a circular reference through deeply nested lists', () => {
+			const inner: unknown[] = [];
+			const outer = nest(inner);
+			inner.push(outer);
+
+			expect(() => encode(outer)).toThrow(expect.objectContaining({
+				code: BencodeErrorCode.CIRCULAR_REFERENCE,
+				path: new Array(depth + 1).fill(0),
+			}));
 		});
 	});
 

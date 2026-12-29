@@ -37,7 +37,7 @@ export * from './errors';
  * @throws {BencodeDecodeError} With code `TRAILING_DATA` if `strict: true` and extra data
  *   follows the decoded value.
  * @throws {BencodeDecodeError} With code `MAX_SIZE_EXCEEDED` if a string exceeds `maxStringLength`.
- * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth`.
+ * @throws {BencodeDecodeError} With code `MAX_DEPTH_EXCEEDED` if nesting exceeds `maxDepth` (default: 100,000).
  *
  * @example
  * ```typescript

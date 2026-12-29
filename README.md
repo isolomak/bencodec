@@ -166,7 +166,7 @@ interface IBencodecOptions {
   /** Maximum string length in bytes - security limit */
   maxStringLength?: number;
 
-  /** Maximum nesting depth - security limit */
+  /** Maximum nesting depth - security limit (default: 100000, 0 disables it) */
   maxDepth?: number;
 }
 ```
@@ -216,7 +216,9 @@ decode(untrustedData, {
 
 ### Stack Overflow Protection
 
-Prevent stack overflow from deeply nested structures:
+`decode` and the encode functions do not use recursion, so deeply nested data cannot overflow the call stack in them. By default, `decode` accepts up to 100,000 nesting levels, which limits the memory that a small input can use.
+
+Code that walks the result recursively (including `JSON.stringify`) can overflow the stack at a much lower depth. Set `maxDepth` to protect it:
 
 ```typescript
 decode(untrustedData, {
@@ -357,7 +359,7 @@ For maximum compatibility, bencodec handles some edge cases beyond the strict sp
 | Plus sign in integers | Leading `+` is silently ignored (`i+42e` -> `42`) |
 | Float truncation | Decimal numbers truncated toward zero |
 | Boolean encoding | Booleans encoded as integers (`true` -> `i1e`) |
-| Null/undefined | Silently skipped in lists and dictionaries |
+| Null/undefined | Silently skipped in lists and dictionaries. At the top level, encoding throws `UNSUPPORTED_TYPE` |
 
 ## License
 
