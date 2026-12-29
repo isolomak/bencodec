@@ -501,8 +501,12 @@ export class BencodeDecoder {
 	 *   than 4300 digits.
 	 */
 	private _parseLargeInteger(digitsStart: number, sign: number): number | bigint {
-		// slice() and 'latin1' work for a plain array of bytes, subarray() and TextDecoder do not.
-		const [ digits ] = Bytes.toString(this._buffer.slice(digitsStart, this._index - 1), 'latin1').split('.', 1);
+		const end = this._index - 1;
+		// JavaScript code can pass a plain array of bytes, which has no subarray().
+		const bytes = Bytes.isBytes(this._buffer)
+			? this._buffer.subarray(digitsStart, end)
+			: new Uint8Array((this._buffer as number[]).slice(digitsStart, end));
+		const [ digits ] = Bytes.toString(bytes).split('.', 1);
 
 		if (!this._options.largeIntegersAsBigInt) {
 			return Number(digits) * sign;
