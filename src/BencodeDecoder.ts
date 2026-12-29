@@ -464,7 +464,7 @@ export class BencodeDecoder {
 
 		if (sign === -1 && integer === 0) {
 			const isNegativeFraction = this._buffer
-				.subarray(digitsStart, this._index)
+				.slice(digitsStart, this._index)
 				.some(char => BencodeDecoder._isInteger(char) && char !== 0x30);
 
 			if (!isValue || !isNegativeFraction) {
@@ -501,7 +501,8 @@ export class BencodeDecoder {
 	 *   than 4300 digits.
 	 */
 	private _parseLargeInteger(digitsStart: number, sign: number): number | bigint {
-		const [ digits ] = Bytes.toString(this._buffer.subarray(digitsStart, this._index - 1)).split('.', 1);
+		// slice() and 'latin1' work for a plain array of bytes, subarray() and TextDecoder do not.
+		const [ digits ] = Bytes.toString(this._buffer.slice(digitsStart, this._index - 1), 'latin1').split('.', 1);
 
 		if (!this._options.largeIntegersAsBigInt) {
 			return Number(digits) * sign;

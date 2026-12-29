@@ -91,6 +91,24 @@ describe('Bencode decoder tests', () => {
 		});
 	});
 
+	describe('Plain array tests', () => {
+		// The types do not allow number[], but JavaScript code can pass it.
+		const toArray = (text: string): Uint8Array => Array.from(Bytes.fromString(text)) as unknown as Uint8Array;
+
+		test.each([
+			[ 'i9007199254740993e', undefined, 9007199254740992 ],
+			[ 'i-9007199254740993e', { largeIntegersAsBigInt: true }, -9007199254740993n ],
+			[ 'i-0.5e', undefined, 0 ],
+			[ 'd3:fooli42e3:baree', { stringify: true, strict: true }, { foo: [ 42, 'bar' ] }],
+		])('should decode %s from an array of bytes with options: %j', (text, options, expected) => {
+			assert.deepStrictEqual(decode(toArray(text), options), expected);
+		});
+
+		test('should throw BencodeDecodeError with NEGATIVE_ZERO code for an array of bytes', () => {
+			expect(() => decode(toArray('i-0e'))).toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO, position: 4 }));
+		});
+	});
+
 	describe('String tests', () => {
 		test('should decode empty string', () => {
 			const result = decode('0:');
