@@ -335,8 +335,8 @@ describe('Bencode decoder tests', () => {
 		});
 
 		test.each([
-			[ 'strict', { strict: true } ],
-			[ 'strict and stringify', { strict: true, stringify: true } ],
+			[ 'strict', { strict: true }],
+			[ 'strict and stringify', { strict: true, stringify: true }],
 		])('should compare keys with their byte order mark with options: %s', (_, options) => {
 			assert.deepStrictEqual(decode('d1:zi1e4:\uFEFFai2ee', options), { z: 1, '\uFEFFa': 2 });
 			assert.deepStrictEqual(decode('d1:ai1e4:\uFEFFai2ee', options), { a: 1, '\uFEFFa': 2 });
