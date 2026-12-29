@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { decode, encodeToBytes, encodeToString, BencodeDecodeError, BencodeErrorCode } from '../src/index';
+import { decode, encodeToBytes, encodeToString, BencodeDecodeError, BencodeDecodedValue, BencodeErrorCode } from '../src/index';
 import { Bytes } from '../src/bytes';
 
 describe('Bencode decoder tests', () => {
@@ -833,6 +833,38 @@ describe('Bencode decoder tests', () => {
 		test.each([ depth + 1, Infinity, 0 ])('should decode more than 100,000 levels with maxDepth: %s', maxDepth => {
 			const data = 'l'.repeat(depth + 1) + 'e'.repeat(depth + 1);
 			assert.strictEqual(encodeToString(decode<object>(data, { maxDepth })), data);
+		});
+	});
+
+	describe('Large integers in nested data tests', () => {
+		type Value = BencodeDecodedValue<number | bigint>;
+		const large = '9007199254740993';
+
+		test.each([
+			[ 'a __proto__ entry', `d9:__proto__i${large}ee` ],
+			[ 'a dictionary in a __proto__ entry', `d9:__proto__d9:__proto__i-${large}eee` ],
+			[ 'integer-like and emoji keys', `d2:10i${large}e1:2i-${large}e3:\uFFFFi1e4:\u{1F600}i${large}ee` ],
+			[ 'the last of 100,000 levels', `${'l'.repeat(100_000)}i${large}e${'e'.repeat(100_000)}` ],
+		])('should re-encode large integers to the same bytes in %s', (_, text) => {
+			for (const options of [{ }, { stringify: true, strict: true }]) {
+				const result = decode<Value>(text, { ...options, largeIntegersAsBigInt: true });
+				assert.strictEqual(encodeToString(result), text);
+			}
+		});
+
+		test('should define a __proto__ entry with a bigint value', () => {
+			const result = decode<Record<string, Value>>(`d9:__proto__i${large}ee`, { largeIntegersAsBigInt: true });
+			assert.deepStrictEqual(Object.entries(result), [[ '__proto__', 9007199254740993n ]]);
+			assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+		});
+
+		test('should report errors of large integers in nested data', () => {
+			const options = { largeIntegersAsBigInt: true, maxDepth: 2 };
+			const digits = '9'.repeat(4301);
+			expect(() => decode(`d1:ali${digits}eee`, options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.MAX_SIZE_EXCEEDED, position: 6 }));
+			expect(() => decode(`d1:alli${large}eeee`, options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.MAX_DEPTH_EXCEEDED, position: 5 }));
 		});
 	});
 
