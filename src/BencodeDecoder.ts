@@ -188,7 +188,7 @@ export class BencodeDecoder {
 		}
 
 		if (this._currentChar() === FLAG.INTEGER) {
-			return this._decodeInteger();
+			return this._decodeInteger(true);
 		}
 
 		if (this._currentChar() === FLAG.LIST) {
@@ -319,8 +319,10 @@ export class BencodeDecoder {
 	 *
 	 * **Non-standard extensions:**
 	 * - A leading `+` sign is silently ignored (`i+42e` → `42`)
-	 * - Decimal points cause the fractional part to be discarded (`i3.14e` → `3`)
+	 * - Decimal points cause the fractional part to be discarded (`i3.14e` → `3`, `i-0.5e` → `0`)
 	 *
+	 * @param isValue - `true` for an integer value, `false` for a string length. A negative
+	 *   fraction such as `-0.5` is truncated to zero only in a value, never in a length.
 	 * @returns The decoded integer value.
 	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if `strict: true` and the number has
 	 *   no digits or has multiple signs.
@@ -328,7 +330,7 @@ export class BencodeDecoder {
 	 * @throws {BencodeDecodeError} With code `NEGATIVE_ZERO` if negative zero is encountered.
 	 * @throws {BencodeDecodeError} With code `UNEXPECTED_END` if the terminating `e` is missing.
 	 */
-	private _decodeInteger(): number {
+	private _decodeInteger(isValue = false): number {
 		let sign = 1;
 		let isFloat = false;
 		let integer = 0;
@@ -382,7 +384,14 @@ export class BencodeDecoder {
 		}
 
 		if (sign === -1 && integer === 0) {
-			throw this._decodeError(BencodeErrorCode.NEGATIVE_ZERO, 'Invalid bencode: negative zero is not allowed');
+			const isNegativeFraction = this._buffer
+				.subarray(digitsStart, this._index)
+				.some(char => BencodeDecoder._isInteger(char) && char !== 0x30);
+
+			if (!isValue || !isNegativeFraction) {
+				throw this._decodeError(BencodeErrorCode.NEGATIVE_ZERO, 'Invalid bencode: negative zero is not allowed');
+			}
+			sign = 1;
 		}
 
 		if (this._options.strict && digitsStart - signStart > 1) {

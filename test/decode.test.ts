@@ -163,6 +163,10 @@ describe('Bencode decoder tests', () => {
 			expect(() => decode('d-0:i1ee'))
 				.toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO, position: 4 }));
 		});
+
+		test.each([ 'd-0.5:i1ee', 'di-0.5ei1ee' ])('should throw BencodeDecodeError with NEGATIVE_ZERO code for negative fraction as string length: %s', data => {
+			expect(() => decode(data)).toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO }));
+		});
 	});
 
 	describe('Integer tests', () => {
@@ -232,6 +236,16 @@ describe('Bencode decoder tests', () => {
 			assert.strictEqual(decode('i-42.5e'), -42);
 			// -42.9 truncates to -42 (not -43)
 			assert.strictEqual(decode('i-42.9e'), -42);
+		});
+
+		test.each([ 'i-0.5e', 'i-.5e', 'i-0.05e', 'i-0.999e' ])('should truncate negative fraction to zero: %s', data => {
+			assert.strictEqual(decode(data), 0);
+			assert.strictEqual(decode(data, { strict: true }), 0);
+			assert.deepStrictEqual(decode(`l${data}i7ee`), [ 0, 7 ]);
+		});
+
+		test.each([ 'i-0.0e', 'i-0.e', 'i-.0e', 'i-.e' ])('should throw BencodeDecodeError with NEGATIVE_ZERO code for negative zero with decimal point: %s', data => {
+			expect(() => decode(data)).toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO }));
 		});
 	});
 
