@@ -244,6 +244,37 @@ describe('Bencode decoder tests', () => {
 			assert.deepStrictEqual(decode(`l${data}i7ee`), [ 0, 7 ]);
 		});
 
+		test.each([
+			[ 'i9223372036854775807e', 9223372036854776000 ],
+			[ 'i-9223372036854775808e', -9223372036854776000 ],
+			[ 'i+9223372036854775807e', 9223372036854776000 ],
+			[ 'i9223372036854775807.9e', 9223372036854776000 ],
+			[ 'i-9223372036854775807.1.2e', -9223372036854776000 ],
+			[ 'i9007199254740993e', 9007199254740992 ],
+			[ 'i9007199254740995e', 9007199254740996 ],
+			[ `i${'9'.repeat(310)}e`, Infinity ],
+			[ `i-${'9'.repeat(310)}e`, -Infinity ],
+		])('should decode integer beyond the safe range as the nearest number: %s', (data, expected) => {
+			assert.strictEqual(decode(data), expected);
+		});
+
+		test.each([
+			2 ** 53,
+			2 ** 63,
+			-(2 ** 64),
+			1234567890123456800,
+			1e21,
+			1.2345678901234567e+100,
+			Number.MAX_VALUE,
+		])('should decode the number that was encoded: %s', value => {
+			assert.strictEqual(decode(encodeToBytes(value)), value);
+		});
+
+		test('should decode integers at the limits of the safe range exactly', () => {
+			assert.strictEqual(decode('i9007199254740991e'), Number.MAX_SAFE_INTEGER);
+			assert.strictEqual(decode('i-9007199254740991e'), Number.MIN_SAFE_INTEGER);
+		});
+
 		test.each([ 'i-0.0e', 'i-0.e', 'i-.0e', 'i-.e' ])('should throw BencodeDecodeError with NEGATIVE_ZERO code for negative zero with decimal point: %s', data => {
 			expect(() => decode(data)).toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO }));
 		});

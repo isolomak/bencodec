@@ -323,7 +323,8 @@ export class BencodeDecoder {
 	 *
 	 * @param isValue - `true` for an integer value, `false` for a string length. A negative
 	 *   fraction such as `-0.5` is truncated to zero only in a value, never in a length.
-	 * @returns The decoded integer value.
+	 * @returns The decoded integer value. A value outside the safe integer range is rounded to the
+	 *   nearest number.
 	 * @throws {BencodeDecodeError} With code `INVALID_FORMAT` if `strict: true` and the number has
 	 *   no digits or has multiple signs.
 	 * @throws {BencodeDecodeError} With code `LEADING_ZEROS` if the integer has leading zeros.
@@ -402,6 +403,13 @@ export class BencodeDecoder {
 		if (this._options.strict && !hasDigits) {
 			this._index = digitsStart;
 			throw this._decodeError(BencodeErrorCode.INVALID_FORMAT, 'Invalid bencode: expected a digit');
+		}
+
+		// Above MAX_SAFE_INTEGER the accumulated value has rounding errors, Number() returns the nearest double.
+		if (isValue && integer > Number.MAX_SAFE_INTEGER) {
+			const [ digits ] = Bytes.toString(this._buffer.subarray(digitsStart, this._index - 1)).split('.', 1);
+
+			return Number(digits) * sign;
 		}
 
 		return integer * sign;
