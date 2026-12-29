@@ -45,6 +45,11 @@ Deno.test('encode/decode roundtrip - nested structure', () => {
 	assertEquals(decoded, data);
 });
 
+Deno.test('decode keeps a leading byte order mark', () => {
+	const decoded = decode('d6:\uFEFFfoo6:\uFEFFbare', { stringify: true });
+	assertEquals(decoded, { '\uFEFFfoo': '\uFEFFbar' });
+});
+
 Deno.test('encode returns Uint8Array by default', () => {
 	const result = encode(42);
 	assertEquals(result instanceof Uint8Array, true);

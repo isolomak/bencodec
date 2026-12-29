@@ -70,6 +70,9 @@ decode('5:hello');  // Uint8Array [0x68, 0x65, 0x6c, 0x6c, 0x6f]
 // Decode strings as JavaScript strings
 decode('5:hello', { stringify: true });  // 'hello'
 
+// A leading UTF-8 byte order mark is kept in strings and dictionary keys
+decode(new Uint8Array([0x34, 0x3a, 0xef, 0xbb, 0xbf, 0x61]), { stringify: true });  // '\uFEFFa'
+
 // Decode lists
 decode('li1ei2ei3ee', { stringify: true });  // [1, 2, 3]
 
@@ -254,7 +257,7 @@ import {
 |------|-------------|
 | `EMPTY_INPUT` | Input data is empty or falsy |
 | `UNEXPECTED_END` | Data ends unexpectedly |
-| `INVALID_FORMAT` | Invalid bencode format |
+| `INVALID_FORMAT` | Invalid bencode format or negative string length |
 | `LEADING_ZEROS` | Integer has leading zeros (e.g., `i03e`) |
 | `NEGATIVE_ZERO` | Negative zero (`i-0e`) is not allowed |
 | `UNSORTED_KEYS` | Dictionary keys not sorted (strict mode) |

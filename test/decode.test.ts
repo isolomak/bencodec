@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { decode, BencodeDecodeError, BencodeErrorCode } from '../src/index';
+import { decode, encodeToBytes, BencodeDecodeError, BencodeErrorCode } from '../src/index';
 import { Bytes } from '../src/bytes';
 
 describe('Bencode decoder tests', () => {
@@ -125,6 +125,43 @@ describe('Bencode decoder tests', () => {
 		test('should default to utf8 encoding when not specified', () => {
 			const result = decode('4:spam', { stringify: true });
 			assert.strictEqual(result, 'spam');
+		});
+	});
+
+	describe('String length tests', () => {
+		test.each([
+			[ 'd-1:ai1ee', 1 ],
+			[ 'd-1ai1ee', 1 ],
+			[ 'd-1.5:ai1ee', 1 ],
+			[ 'd1:ai1e-1:bi2ee', 7 ],
+			[ 'ld-1:ai1eee', 2 ],
+		])('should throw BencodeDecodeError with INVALID_FORMAT code for negative string length: %s', (data, position) => {
+			const expected = expect.objectContaining({
+				name: 'BencodeDecodeError',
+				code: BencodeErrorCode.INVALID_FORMAT,
+				message: expect.stringContaining('Invalid bencode: string length cannot be negative'),
+				position,
+			});
+			expect(() => decode(data)).toThrow(expected);
+			expect(() => decode(data, { strict: true })).toThrow(expected);
+		});
+
+		test('should report the position of the minus sign when a plus sign precedes it', () => {
+			expect(() => decode('d+-1:ai1ee'))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.INVALID_FORMAT, position: 2 }));
+		});
+
+		test('should throw BencodeDecodeError for string length that overflows to infinity', () => {
+			const digits = '9'.repeat(400);
+			expect(() => decode(`d-${digits}:ai1ee`))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.INVALID_FORMAT, position: 1 }));
+			expect(() => decode(`${digits}:a`))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNEXPECTED_END, position: 401 }));
+		});
+
+		test('should keep reporting NEGATIVE_ZERO for negative zero string length', () => {
+			expect(() => decode('d-0:i1ee'))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.NEGATIVE_ZERO, position: 4 }));
 		});
 	});
 
@@ -271,6 +308,42 @@ describe('Bencode decoder tests', () => {
 		test('should decode dictionary with dictionary', () => {
 			const result = decode('d3:bard3:cow4:spamee');
 			assert.deepStrictEqual(result, { bar: { cow: Bytes.fromString('spam') } });
+		});
+	});
+
+	describe('Byte order mark tests', () => {
+		test('should keep a leading byte order mark in a dictionary key', () => {
+			assert.deepStrictEqual(decode('d6:\uFEFFfooi1ee'), { '\uFEFFfoo': 1 });
+		});
+
+		test.each([
+			[ undefined, '\uFEFFfoo' ],
+			[ 'utf8', '\uFEFFfoo' ],
+			[ 'utf-8', '\uFEFFfoo' ],
+			[ 'latin1', '\u00EF\u00BB\u00BFfoo' ],
+			[ 'binary', '\u00EF\u00BB\u00BFfoo' ],
+			[ 'ascii', '\u00EF\u00BB\u00BFfoo' ],
+		] as const)('should keep a leading byte order mark in stringified text with encoding: %s', (encoding, text) => {
+			const result = decode('d6:\uFEFFfoo6:\uFEFFfooe', { stringify: true, encoding });
+			assert.deepStrictEqual(result, { [text]: text });
+		});
+
+		test('should re-encode a dictionary with byte order marks to the same bytes', () => {
+			const data = Bytes.fromString('d3:foo3:bar6:\uFEFFfoo6:\uFEFFbare');
+			assert.deepStrictEqual(encodeToBytes(decode<object>(data)), data);
+			assert.deepStrictEqual(encodeToBytes(decode<object>(data, { stringify: true })), data);
+		});
+
+		test.each([
+			[ 'strict', { strict: true }],
+			[ 'strict and stringify', { strict: true, stringify: true }],
+		])('should compare keys with their byte order mark with options: %s', (_, options) => {
+			assert.deepStrictEqual(decode('d1:zi1e4:\uFEFFai2ee', options), { z: 1, '\uFEFFa': 2 });
+			assert.deepStrictEqual(decode('d1:ai1e4:\uFEFFai2ee', options), { a: 1, '\uFEFFa': 2 });
+			expect(() => decode('d4:\uFEFFai1e1:zi2ee', options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 13 }));
+			expect(() => decode('d4:\uFEFFai1e4:\uFEFFai2ee', options))
+				.toThrow(expect.objectContaining({ code: BencodeErrorCode.UNSORTED_KEYS, position: 16 }));
 		});
 	});
 

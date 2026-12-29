@@ -46,6 +46,11 @@ describe('bencodec Bun compatibility', () => {
 		expect(decoded).toEqual(data);
 	});
 
+	test('decode keeps a leading byte order mark', () => {
+		const decoded = decode('d6:\uFEFFfoo6:\uFEFFbare', { stringify: true });
+		expect(decoded).toEqual({ '\uFEFFfoo': '\uFEFFbar' });
+	});
+
 	test('encode returns Uint8Array by default', () => {
 		const result = encode(42);
 		expect(result).toBeInstanceOf(Uint8Array);

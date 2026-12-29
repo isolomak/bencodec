@@ -12,7 +12,8 @@ export type ByteEncoding = 'utf8' | 'utf-8' | 'latin1' | 'binary' | 'ascii';
 export class Bytes {
 
 	private static readonly _encoder = new TextEncoder();
-	private static readonly _decoder = new TextDecoder();
+	// ignoreBOM: true keeps a leading byte order mark in the decoded string.
+	private static readonly _decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 	/**
 	 * Convert a string to Uint8Array using the specified encoding.
